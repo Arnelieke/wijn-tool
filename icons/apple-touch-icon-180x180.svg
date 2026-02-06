@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" width="180" height="180">
+  <rect width="180" height="180" rx="30" fill="#722F37"/>
+  <g transform="translate(90,85)">
+    <ellipse cx="0" cy="-28" rx="28" ry="33" fill="none" stroke="#FEFAE0" stroke-width="3.5"/>
+    <ellipse cx="0" cy="-18" rx="20" ry="14" fill="#C9A752" opacity="0.6"/>
+    <line x1="0" y1="5" x2="0" y2="38" stroke="#FEFAE0" stroke-width="3.5" stroke-linecap="round"/>
+    <line x1="-16" y1="38" x2="16" y2="38" stroke="#FEFAE0" stroke-width="3.5" stroke-linecap="round"/>
+  </g>
+  <text x="90" y="142" text-anchor="middle" font-family="-apple-system,sans-serif" font-size="16" font-weight="700" fill="#FEFAE0">WIJN-TOOL</text>
+</svg>
