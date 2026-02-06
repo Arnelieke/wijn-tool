@@ -1,45 +1,165 @@
 /* ============================================
-   WIJN-TOOL - Hoofdapplicatie
+   WIJN-TOOL v2 - Hoofdapplicatie
    Vanilla JS Single Page Application
+   Foodpairing, Kelder, Beoordelingen, Top Wijnen
    ============================================ */
 
 (function() {
   'use strict';
 
-  // Current page state
+  // ============================================
+  // STATE
+  // ============================================
+
   let currentPage = 'pairing';
   let currentWineId = null;
   let editingWine = null;
+  let cellarFilter = 'actief';
+  let addWineStock = 1;
+  let selectedWineType = '';
+  let photoData = null;
+  let personCache = [];
+  let currentRating = 0;
+  let selectedOccasion = '';
+  let selectedPersonId = null;
+  let selectedPersonName = '';
+  let currentWineFingerprint = null;
+  let topFilter = 'alle';
+  let reviewRatingsCache = {};
 
-  // Toast system
-  const toasts = [];
+  // Modal state
+  let currentModalWineId = null;
+  let editingReviewId = null;
+  let editingReviewDate = null;
 
-  function showToast(message, type = 'default', duration = 3000) {
-    const container = document.querySelector('.toast-container');
+  // ============================================
+  // UTILITIES
+  // ============================================
+
+  function escapeHtml(str) {
+    if (!str) return '';
+    const div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
+  }
+
+  function formatDate(isoString) {
+    if (!isoString) return '';
+    const d = new Date(isoString);
+    const months = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+    return d.getDate() + ' ' + months[d.getMonth()] + ' ' + d.getFullYear();
+  }
+
+  function renderStars(rating, size) {
+    size = size || 'small';
+    var full = Math.round(rating);
+    var html = '';
+    for (var i = 1; i <= 5; i++) {
+      html += i <= full ? '\u2605' : '\u2606';
+    }
+    var sizeClass = size === 'large' ? 'stars-large' : 'stars-small';
+    return '<span class="stars ' + sizeClass + '">' + html + '</span>';
+  }
+
+  function renderMiniStars(rating) {
+    var full = Math.round(rating);
+    var html = '';
+    for (var i = 1; i <= 5; i++) {
+      html += i <= full ? '\u2605' : '\u2606';
+    }
+    return '<span class="mini-stars">' + html + '</span>';
+  }
+
+  function occasionLabel(key) {
+    var map = { borrel: '\uD83E\uDD42 Borrel', diner: '\uD83C\uDF7D\uFE0F Diner', feest: '\uD83C\uDF89 Feest', zomaar: '\uD83D\uDE0A Zomaar' };
+    return map[key] || key || '';
+  }
+
+  function occasionEmoji(key) {
+    var map = { borrel: '\uD83E\uDD42', diner: '\uD83C\uDF7D\uFE0F', feest: '\uD83C\uDF89', zomaar: '\uD83D\uDE0A' };
+    return map[key] || '';
+  }
+
+  // ============================================
+  // TOAST SYSTEM
+  // ============================================
+
+  function showToast(message, type, duration) {
+    type = type || 'default';
+    duration = duration || 3000;
+    var container = document.querySelector('.toast-container');
     if (!container) return;
 
-    const toast = document.createElement('div');
-    toast.className = `toast ${type}`;
+    var toast = document.createElement('div');
+    toast.className = 'toast ' + type;
     toast.textContent = message;
     container.appendChild(toast);
 
-    setTimeout(() => {
+    setTimeout(function() {
       toast.classList.add('removing');
-      setTimeout(() => toast.remove(), 300);
+      setTimeout(function() { toast.remove(); }, 300);
     }, duration);
   }
 
   // ============================================
-  // ROUTING
+  // ROUTING / NAVIGATION
   // ============================================
 
   function navigate(page, data) {
     currentPage = page;
     if (data) {
-      if (data.wineId) currentWineId = data.wineId;
+      if (data.wineId !== undefined) currentWineId = data.wineId;
       if (data.wine) editingWine = data.wine;
+      if (data.fingerprint) currentWineFingerprint = data.fingerprint;
+    }
+    if (page === 'addWine' && !data) {
+      editingWine = null;
     }
     render();
+  }
+
+  function goBack() {
+    editingWine = null;
+    if (currentPage === 'wineDetail') {
+      navigate('cellar');
+    } else if (currentPage === 'addWine') {
+      navigate('cellar');
+    } else if (currentPage === 'wineHistory') {
+      navigate('wineDetail', { wineId: currentWineId });
+    } else {
+      navigate('pairing');
+    }
+  }
+
+  // ============================================
+  // PERSON CACHE
+  // ============================================
+
+  async function loadPersons() {
+    try {
+      personCache = await window.WijnDB.persons.getAllPersons();
+    } catch(e) {
+      personCache = [];
+    }
+  }
+
+  // ============================================
+  // REVIEW RATINGS CACHE
+  // ============================================
+
+  async function loadReviewRatingsCache(wineIds) {
+    reviewRatingsCache = {};
+    try {
+      var allReviews = await window.WijnDB.reviews.getAllReviews();
+      for (var i = 0; i < wineIds.length; i++) {
+        var wid = wineIds[i];
+        var wineReviews = allReviews.filter(function(r) { return r.wineId === wid && r.rating; });
+        if (wineReviews.length > 0) {
+          var sum = wineReviews.reduce(function(s, r) { return s + r.rating; }, 0);
+          reviewRatingsCache[wid] = { avg: sum / wineReviews.length, count: wineReviews.length };
+        }
+      }
+    } catch(e) { /* ignore */ }
   }
 
   // ============================================
@@ -47,11 +167,12 @@
   // ============================================
 
   function render() {
-    const app = document.getElementById('app');
+    var app = document.getElementById('app');
+    if (!app) return;
 
-    let headerTitle = 'Wijn-Tool';
-    let showBack = false;
-    let pageContent = '';
+    var headerTitle = 'Wijn-Tool';
+    var showBack = false;
+    var pageContent = '';
 
     switch (currentPage) {
       case 'pairing':
@@ -72,27 +193,31 @@
         showBack = true;
         pageContent = renderWineDetailPage();
         break;
+      case 'topWijnen':
+        headerTitle = 'Top Wijnen';
+        pageContent = renderTopWijnenPage();
+        break;
+      case 'wineHistory':
+        headerTitle = 'Wijngeschiedenis';
+        showBack = true;
+        pageContent = renderWineHistoryPage();
+        break;
     }
 
-    app.innerHTML = `
-      <div class="toast-container"></div>
+    app.innerHTML =
+      '<div class="toast-container"></div>' +
+      '<header class="app-header">' +
+        '<div class="header-content">' +
+          (showBack ? '<button class="header-back" onclick="window.WijnApp.goBack()">\u2190</button>' : '') +
+          '<span class="header-title">' + headerTitle + '</span>' +
+        '</div>' +
+      '</header>' +
+      '<main class="page-content">' +
+        pageContent +
+      '</main>' +
+      (!showBack ? renderBottomNav() : '');
 
-      <header class="app-header">
-        <div class="header-content">
-          ${showBack ? `<button class="header-back" onclick="window.WijnApp.goBack()">&#8592;</button>` : ''}
-          <span class="header-title">${headerTitle}</span>
-        </div>
-      </header>
-
-      <main class="page-content">
-        ${pageContent}
-      </main>
-
-      ${!showBack ? renderBottomNav() : ''}
-    `;
-
-    // Initialize page-specific logic after render
-    setTimeout(() => initPage(), 0);
+    setTimeout(function() { initPage(); }, 0);
   }
 
   // ============================================
@@ -100,27 +225,41 @@
   // ============================================
 
   function renderBottomNav() {
-    return `
-      <nav class="bottom-nav">
-        <div class="nav-items">
-          <button class="nav-item ${currentPage === 'pairing' ? 'active' : ''}"
-                  onclick="window.WijnApp.navigate('pairing')">
-            <span class="nav-icon">&#127863;</span>
-            <span class="nav-label">Pairing</span>
-          </button>
-          <button class="nav-item ${currentPage === 'cellar' ? 'active' : ''}"
-                  onclick="window.WijnApp.navigate('cellar')">
-            <span class="nav-icon">&#127870;</span>
-            <span class="nav-label">Mijn Kelder</span>
-          </button>
-          <button class="nav-item ${currentPage === 'addWine' ? 'active' : ''}"
-                  onclick="window.WijnApp.navigate('addWine')">
-            <span class="nav-icon">&#10133;</span>
-            <span class="nav-label">Toevoegen</span>
-          </button>
-        </div>
-      </nav>
-    `;
+    return '<nav class="bottom-nav">' +
+      '<div class="nav-items">' +
+        '<button class="nav-item ' + (currentPage === 'pairing' ? 'active' : '') + '" onclick="window.WijnApp.navigate(\'pairing\')">' +
+          '<span class="nav-icon">\uD83C\uDF77</span>' +
+          '<span class="nav-label">Pairing</span>' +
+        '</button>' +
+        '<button class="nav-item ' + (currentPage === 'cellar' ? 'active' : '') + '" onclick="window.WijnApp.navigate(\'cellar\')">' +
+          '<span class="nav-icon">\uD83C\uDF7E</span>' +
+          '<span class="nav-label">Mijn Kelder</span>' +
+        '</button>' +
+        '<button class="nav-item ' + (currentPage === 'addWine' ? 'active' : '') + '" onclick="window.WijnApp.navigate(\'addWine\')">' +
+          '<span class="nav-icon">\u2795</span>' +
+          '<span class="nav-label">Toevoegen</span>' +
+        '</button>' +
+        '<button class="nav-item ' + (currentPage === 'topWijnen' ? 'active' : '') + '" onclick="window.WijnApp.navigate(\'topWijnen\')">' +
+          '<span class="nav-icon">\uD83C\uDFC6</span>' +
+          '<span class="nav-label">Top Wijnen</span>' +
+        '</button>' +
+      '</div>' +
+    '</nav>';
+  }
+
+  // ============================================
+  // PAGE INIT DISPATCHER
+  // ============================================
+
+  function initPage() {
+    switch (currentPage) {
+      case 'pairing': initPairingPage(); break;
+      case 'cellar': initCellarPage(); break;
+      case 'addWine': initAddWinePage(); break;
+      case 'wineDetail': initWineDetailPage(); break;
+      case 'topWijnen': initTopWijnenPage(); break;
+      case 'wineHistory': initWineHistoryPage(); break;
+    }
   }
 
   // ============================================
@@ -128,50 +267,42 @@
   // ============================================
 
   function renderPairingPage() {
-    const suggestions = window.PairingEngine ? window.PairingEngine.getSuggestions() : [];
+    var suggestions = window.PairingEngine ? window.PairingEngine.getSuggestions() : [];
 
-    return `
-      <div class="pairing-hero">
-        <div class="pairing-hero-icon">&#127863;&#127860;</div>
-        <h1>Foodpairing</h1>
-        <p>Ontdek de perfecte wijn bij jouw gerecht</p>
-      </div>
+    var chipsHtml = '';
+    for (var i = 0; i < suggestions.length; i++) {
+      chipsHtml += '<button class="suggestion-chip" onclick="window.WijnApp.searchPairing(\'' + escapeHtml(suggestions[i]) + '\')">' + escapeHtml(suggestions[i]) + '</button>';
+    }
 
-      <div class="search-container">
-        <div class="search-bar">
-          <span class="search-icon">&#128269;</span>
-          <input type="text"
-                 id="pairingSearch"
-                 placeholder="Wat ga je eten?"
-                 autocomplete="off"
-                 enterkeyhint="search" />
-          <button class="search-clear hidden" id="searchClear" onclick="window.WijnApp.clearSearch()">&#10005;</button>
-        </div>
-      </div>
-
-      <div id="searchSuggestions" class="search-suggestions">
-        <div class="suggestions-label">Populair</div>
-        <div class="suggestion-chips">
-          ${suggestions.map(s => `
-            <button class="suggestion-chip" onclick="window.WijnApp.searchPairing('${s}')">${s}</button>
-          `).join('')}
-        </div>
-      </div>
-
-      <div id="pairingResults"></div>
-    `;
+    return '<div class="pairing-hero">' +
+      '<div class="pairing-hero-icon">\uD83C\uDF77\uD83C\uDF74</div>' +
+      '<h1>Foodpairing</h1>' +
+      '<p>Ontdek de perfecte wijn bij jouw gerecht</p>' +
+    '</div>' +
+    '<div class="search-container">' +
+      '<div class="search-bar">' +
+        '<span class="search-icon">\uD83D\uDD0D</span>' +
+        '<input type="text" id="pairingSearch" placeholder="Wat ga je eten?" autocomplete="off" enterkeyhint="search" />' +
+        '<button class="search-clear hidden" id="searchClear" onclick="window.WijnApp.clearSearch()">\u2715</button>' +
+      '</div>' +
+    '</div>' +
+    '<div id="searchSuggestions" class="search-suggestions">' +
+      '<div class="suggestions-label">Populair</div>' +
+      '<div class="suggestion-chips">' + chipsHtml + '</div>' +
+    '</div>' +
+    '<div id="pairingResults"></div>';
   }
 
   function initPairingPage() {
-    const input = document.getElementById('pairingSearch');
-    const clearBtn = document.getElementById('searchClear');
+    var input = document.getElementById('pairingSearch');
+    var clearBtn = document.getElementById('searchClear');
     if (!input) return;
 
-    input.addEventListener('input', () => {
+    input.addEventListener('input', function() {
       clearBtn.classList.toggle('hidden', !input.value);
     });
 
-    input.addEventListener('keydown', (e) => {
+    input.addEventListener('keydown', function(e) {
       if (e.key === 'Enter') {
         e.preventDefault();
         searchPairing(input.value);
@@ -182,32 +313,27 @@
   async function searchPairing(query) {
     if (!query || query.trim().length < 2) return;
 
-    const input = document.getElementById('pairingSearch');
+    var input = document.getElementById('pairingSearch');
     if (input) input.value = query;
 
-    const clearBtn = document.getElementById('searchClear');
+    var clearBtn = document.getElementById('searchClear');
     if (clearBtn) clearBtn.classList.remove('hidden');
 
-    // Hide suggestions
-    const suggestions = document.getElementById('searchSuggestions');
-    if (suggestions) suggestions.classList.add('hidden');
+    var suggestionsEl = document.getElementById('searchSuggestions');
+    if (suggestionsEl) suggestionsEl.classList.add('hidden');
 
-    // Save to history
     if (window.WijnDB) {
-      window.WijnDB.history.addSearch(query).catch(() => {});
+      window.WijnDB.history.addSearch(query).catch(function() {});
     }
 
-    // Get pairing result
-    const result = window.PairingEngine ? window.PairingEngine.findPairing(query) : null;
+    var result = window.PairingEngine ? window.PairingEngine.findPairing(query) : null;
 
-    // Get cellar wines for matching
-    let cellarWines = [];
+    var cellarWines = [];
     if (window.WijnDB) {
       try { cellarWines = await window.WijnDB.cellar.getAllWines(); } catch(e) {}
     }
 
-    // Find cellar matches
-    let cellarMatches = [];
+    var cellarMatches = [];
     if (result && result.allWines && cellarWines.length > 0) {
       cellarMatches = window.CellarMatcher
         ? window.CellarMatcher.findMatches(result.allWines, cellarWines)
@@ -218,97 +344,110 @@
   }
 
   function renderPairingResult(result, cellarMatches, query) {
-    const container = document.getElementById('pairingResults');
+    var container = document.getElementById('pairingResults');
     if (!container) return;
 
     if (!result) {
-      container.innerHTML = `
-        <div class="pairing-result">
-          <div class="result-card">
-            <div class="result-header">
-              <h2>Geen resultaat</h2>
-              <p>Probeer een ander gerecht</p>
-            </div>
-            <div class="result-advice">
-              <p class="result-explanation">We konden helaas geen specifieke wijn-match vinden. Probeer het met een ander gerecht of een andere omschrijving.</p>
-            </div>
-          </div>
-        </div>
-      `;
+      container.innerHTML =
+        '<div class="pairing-result">' +
+          '<div class="result-card">' +
+            '<div class="result-header">' +
+              '<h2>Geen resultaat</h2>' +
+              '<p>Probeer een ander gerecht</p>' +
+            '</div>' +
+            '<div class="result-advice">' +
+              '<p class="result-explanation">We konden helaas geen specifieke wijn-match vinden. Probeer het met een ander gerecht of een andere omschrijving.</p>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
       return;
     }
 
-    // Main recommendation
-    container.innerHTML = `
-      <div class="pairing-result">
-        <div class="result-card">
-          <div class="result-header">
-            <h2>&#127863; Ons advies</h2>
-            <p>De beste match voor jouw gerecht</p>
-          </div>
-          <div class="result-advice">
-            <p class="result-dish">Je hebt <strong>${escapeHtml(query)}</strong>, daarbij past:</p>
-            <p class="result-wine-name">${escapeHtml(result.topWine)}</p>
-            <p class="result-explanation">${escapeHtml(result.explanation || '')}</p>
-          </div>
-        </div>
-      </div>
+    var cellarMatchHtml = '';
+    if (cellarMatches.length > 0) {
+      cellarMatchHtml =
+        '<div class="cellar-match">' +
+          '<div class="cellar-match-card">' +
+            '<div class="cellar-match-icon">\u2705</div>' +
+            '<div class="cellar-match-text">' +
+              '<h3>In jouw kelder!</h3>' +
+              '<p><strong>' + escapeHtml(cellarMatches[0].name) + '</strong></p>' +
+              '<p class="stock-info">' + cellarMatches[0].stock + ' fles' + (cellarMatches[0].stock !== 1 ? 'sen' : '') + ' op voorraad</p>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    } else {
+      cellarMatchHtml =
+        '<div class="cellar-match">' +
+          '<div class="cellar-match-card no-cellar-match">' +
+            '<div class="cellar-match-icon">\uD83D\uDD0E</div>' +
+            '<div class="cellar-match-text">' +
+              '<h3>Niet in je kelder</h3>' +
+              '<p>Je hebt deze wijn nog niet in je virtuele kelder staan. Voeg hem toe!</p>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
 
-      ${cellarMatches.length > 0 ? `
-        <div class="cellar-match">
-          <div class="cellar-match-card">
-            <div class="cellar-match-icon">&#9989;</div>
-            <div class="cellar-match-text">
-              <h3>In jouw kelder!</h3>
-              <p><strong>${escapeHtml(cellarMatches[0].name)}</strong></p>
-              <p class="stock-info">${cellarMatches[0].stock} fles${cellarMatches[0].stock !== 1 ? 'sen' : ''} op voorraad</p>
-            </div>
-          </div>
-        </div>
-      ` : `
-        <div class="cellar-match">
-          <div class="cellar-match-card no-cellar-match">
-            <div class="cellar-match-icon">&#128270;</div>
-            <div class="cellar-match-text">
-              <h3>Niet in je kelder</h3>
-              <p>Je hebt deze wijn nog niet in je virtuele kelder staan. Voeg hem toe!</p>
-            </div>
-          </div>
-        </div>
-      `}
+    var alternativesHtml = '';
+    if (result.allWines && result.allWines.length > 1) {
+      var altItems = '';
+      var altWines = result.allWines.slice(1, 5);
+      for (var i = 0; i < altWines.length; i++) {
+        var wine = altWines[i];
+        var detail = null;
+        if (result.wineDetails) {
+          for (var j = 0; j < result.wineDetails.length; j++) {
+            if (result.wineDetails[j].name && result.wineDetails[j].name.toLowerCase().indexOf(wine.toLowerCase()) !== -1) {
+              detail = result.wineDetails[j];
+              break;
+            }
+          }
+        }
+        var type = detail ? detail.type : '';
+        altItems +=
+          '<div class="alternative-item">' +
+            '<div class="alt-wine-dot ' + type + '"></div>' +
+            '<span class="alt-wine-name">' + escapeHtml(wine) + '</span>' +
+            (type ? '<span class="alt-wine-type">' + type + '</span>' : '') +
+          '</div>';
+      }
+      alternativesHtml =
+        '<div class="alternatives">' +
+          '<div class="alternatives-title">Andere goede opties:</div>' +
+          altItems +
+        '</div>';
+    }
 
-      ${result.allWines && result.allWines.length > 1 ? `
-        <div class="alternatives">
-          <div class="alternatives-title">Andere goede opties:</div>
-          ${result.allWines.slice(1, 5).map(wine => {
-            const detail = (result.wineDetails || []).find(d =>
-              d.name && d.name.toLowerCase().includes(wine.toLowerCase())
-            );
-            const type = detail ? detail.type : '';
-            return `
-              <div class="alternative-item">
-                <div class="alt-wine-dot ${type}"></div>
-                <span class="alt-wine-name">${escapeHtml(wine)}</span>
-                ${type ? `<span class="alt-wine-type">${type}</span>` : ''}
-              </div>
-            `;
-          }).join('')}
-        </div>
-      ` : ''}
-    `;
+    container.innerHTML =
+      '<div class="pairing-result">' +
+        '<div class="result-card">' +
+          '<div class="result-header">' +
+            '<h2>\uD83C\uDF77 Ons advies</h2>' +
+            '<p>De beste match voor jouw gerecht</p>' +
+          '</div>' +
+          '<div class="result-advice">' +
+            '<p class="result-dish">Je hebt <strong>' + escapeHtml(query) + '</strong>, daarbij past:</p>' +
+            '<p class="result-wine-name">' + escapeHtml(result.topWine) + '</p>' +
+            '<p class="result-explanation">' + escapeHtml(result.explanation || '') + '</p>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      cellarMatchHtml +
+      alternativesHtml;
   }
 
   function clearSearch() {
-    const input = document.getElementById('pairingSearch');
+    var input = document.getElementById('pairingSearch');
     if (input) { input.value = ''; input.focus(); }
 
-    const clearBtn = document.getElementById('searchClear');
+    var clearBtn = document.getElementById('searchClear');
     if (clearBtn) clearBtn.classList.add('hidden');
 
-    const suggestions = document.getElementById('searchSuggestions');
-    if (suggestions) suggestions.classList.remove('hidden');
+    var suggestionsEl = document.getElementById('searchSuggestions');
+    if (suggestionsEl) suggestionsEl.classList.remove('hidden');
 
-    const results = document.getElementById('pairingResults');
+    var results = document.getElementById('pairingResults');
     if (results) results.innerHTML = '';
   }
 
@@ -317,23 +456,18 @@
   // ============================================
 
   function renderCellarPage() {
-    return `
-      <div id="cellarStats" class="cellar-header-stats"></div>
-
-      <div class="filter-tabs" id="filterTabs">
-        <button class="filter-tab active" data-filter="alle" onclick="window.WijnApp.filterCellar('alle', this)">Alle</button>
-        <button class="filter-tab" data-filter="rood" onclick="window.WijnApp.filterCellar('rood', this)">Rood</button>
-        <button class="filter-tab" data-filter="wit" onclick="window.WijnApp.filterCellar('wit', this)">Wit</button>
-        <button class="filter-tab" data-filter="ros\u00e9" onclick="window.WijnApp.filterCellar('ros\u00e9', this)">Ros\u00e9</button>
-        <button class="filter-tab" data-filter="mousserend" onclick="window.WijnApp.filterCellar('mousserend', this)">Mousserend</button>
-        <button class="filter-tab" data-filter="dessert" onclick="window.WijnApp.filterCellar('dessert', this)">Dessert</button>
-      </div>
-
-      <div id="cellarContent" class="cellar-grid"></div>
-    `;
+    return '<div id="cellarStats" class="cellar-header-stats"></div>' +
+      '<div class="filter-tabs" id="filterTabs">' +
+        '<button class="filter-tab ' + (cellarFilter === 'actief' ? 'active' : '') + '" onclick="window.WijnApp.filterCellar(\'actief\', this)">Actief</button>' +
+        '<button class="filter-tab ' + (cellarFilter === 'rood' ? 'active' : '') + '" onclick="window.WijnApp.filterCellar(\'rood\', this)">Rood</button>' +
+        '<button class="filter-tab ' + (cellarFilter === 'wit' ? 'active' : '') + '" onclick="window.WijnApp.filterCellar(\'wit\', this)">Wit</button>' +
+        '<button class="filter-tab ' + (cellarFilter === 'ros\u00e9' ? 'active' : '') + '" onclick="window.WijnApp.filterCellar(\'ros\u00e9\', this)">Ros\u00e9</button>' +
+        '<button class="filter-tab ' + (cellarFilter === 'mousserend' ? 'active' : '') + '" onclick="window.WijnApp.filterCellar(\'mousserend\', this)">Mousserend</button>' +
+        '<button class="filter-tab ' + (cellarFilter === 'dessert' ? 'active' : '') + '" onclick="window.WijnApp.filterCellar(\'dessert\', this)">Dessert</button>' +
+        '<button class="filter-tab ' + (cellarFilter === 'archief' ? 'active' : '') + '" onclick="window.WijnApp.filterCellar(\'archief\', this)">Archief</button>' +
+      '</div>' +
+      '<div id="cellarContent" class="cellar-grid"></div>';
   }
-
-  let cellarFilter = 'alle';
 
   async function initCellarPage() {
     await loadCellarStats();
@@ -341,110 +475,126 @@
   }
 
   async function loadCellarStats() {
-    const container = document.getElementById('cellarStats');
+    var container = document.getElementById('cellarStats');
     if (!container) return;
 
     try {
-      const stats = await window.WijnDB.cellar.getStats();
-      container.innerHTML = `
-        <div class="stat-card">
-          <div class="stat-number">${stats.totalWines}</div>
-          <div class="stat-label">Wijnen</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-number">${stats.totalBottles}</div>
-          <div class="stat-label">Flessen</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-number">${stats.inStock}</div>
-          <div class="stat-label">Op voorraad</div>
-        </div>
-        ${Object.entries(stats.types).map(([type, count]) => `
-          <div class="stat-card">
-            <div class="stat-number">${count}</div>
-            <div class="stat-label">${type.charAt(0).toUpperCase() + type.slice(1)}</div>
-          </div>
-        `).join('')}
-      `;
+      var stats = await window.WijnDB.cellar.getStats();
+      var archivedWines = await window.WijnDB.cellar.getArchivedWines();
+      container.innerHTML =
+        '<div class="stat-card"><div class="stat-number">' + stats.totalWines + '</div><div class="stat-label">Wijnen</div></div>' +
+        '<div class="stat-card"><div class="stat-number">' + stats.totalBottles + '</div><div class="stat-label">Flessen</div></div>' +
+        '<div class="stat-card"><div class="stat-number">' + stats.inStock + '</div><div class="stat-label">Op voorraad</div></div>' +
+        '<div class="stat-card"><div class="stat-number">' + archivedWines.length + '</div><div class="stat-label">Archief</div></div>';
     } catch(e) {
       container.innerHTML = '';
     }
   }
 
   async function loadCellarWines() {
-    const container = document.getElementById('cellarContent');
+    var container = document.getElementById('cellarContent');
     if (!container) return;
 
     try {
-      let wines = await window.WijnDB.cellar.getAllWines();
-
-      if (cellarFilter !== 'alle') {
-        wines = wines.filter(w => w.type === cellarFilter);
+      var wines;
+      if (cellarFilter === 'archief') {
+        wines = await window.WijnDB.cellar.getArchivedWines();
+      } else if (cellarFilter === 'actief') {
+        wines = await window.WijnDB.cellar.getActiveWines();
+      } else {
+        wines = await window.WijnDB.cellar.getWinesByType(cellarFilter);
       }
 
+      // Load ratings for these wines
+      var wineIds = wines.map(function(w) { return w.id; });
+      await loadReviewRatingsCache(wineIds);
+
       if (wines.length === 0) {
-        container.innerHTML = `
-          <div class="empty-state" style="grid-column: 1 / -1;">
-            <div class="empty-state-icon">&#127870;</div>
-            <h2>${cellarFilter !== 'alle' ? 'Geen ' + cellarFilter + 'e wijnen' : 'Je kelder is leeg'}</h2>
-            <p>${cellarFilter !== 'alle' ? 'Je hebt nog geen ' + cellarFilter + 'e wijnen toegevoegd.' : 'Voeg je eerste wijn toe door op + Toevoegen te tikken.'}</p>
-            ${cellarFilter === 'alle' ? `
-              <button class="btn btn-primary" onclick="window.WijnApp.navigate('addWine')">
-                &#10133; Eerste wijn toevoegen
-              </button>
-            ` : ''}
-          </div>
-        `;
+        var emptyTitle = 'Je kelder is leeg';
+        var emptyText = 'Voeg je eerste wijn toe door op + Toevoegen te tikken.';
+        if (cellarFilter === 'archief') {
+          emptyTitle = 'Geen gearchiveerde wijnen';
+          emptyText = 'Lege wijnen kun je archiveren vanuit de wijndetails.';
+        } else if (cellarFilter !== 'actief') {
+          emptyTitle = 'Geen ' + cellarFilter + 'e wijnen';
+          emptyText = 'Je hebt nog geen ' + cellarFilter + 'e wijnen toegevoegd.';
+        }
+
+        container.innerHTML =
+          '<div class="empty-state" style="grid-column: 1 / -1;">' +
+            '<div class="empty-state-icon">\uD83C\uDF7E</div>' +
+            '<h2>' + emptyTitle + '</h2>' +
+            '<p>' + emptyText + '</p>' +
+            (cellarFilter === 'actief' ? '<button class="btn btn-primary" onclick="window.WijnApp.navigate(\'addWine\')">\u2795 Eerste wijn toevoegen</button>' : '') +
+          '</div>';
         container.className = '';
         return;
       }
 
       container.className = 'cellar-grid';
-      container.innerHTML = wines.map(wine => renderWineCard(wine)).join('');
+      var html = '';
+      for (var i = 0; i < wines.length; i++) {
+        html += renderWineCard(wines[i]);
+      }
+      container.innerHTML = html;
     } catch(e) {
-      container.innerHTML = '<p style="padding:16px;color:red;">Fout bij laden van kelder.</p>';
+      container.innerHTML = '<p style="padding:16px;color:var(--color-error);">Fout bij laden van kelder.</p>';
     }
   }
 
   function renderWineCard(wine) {
-    const stockClass = wine.stock <= 0 ? 'low' : wine.stock <= 2 ? 'medium' : 'good';
+    var stockClass = wine.stock <= 0 ? 'low' : wine.stock <= 2 ? 'medium' : 'good';
+    var ratingInfo = reviewRatingsCache[wine.id];
+    var ratingHtml = '';
+    if (ratingInfo) {
+      ratingHtml = '<div class="wine-card-rating">' + renderMiniStars(ratingInfo.avg) + '</div>';
+    }
 
-    return `
-      <div class="wine-card" onclick="window.WijnApp.navigate('wineDetail', {wineId: ${wine.id}})">
-        <div class="wine-card-photo">
-          ${wine.photoBase64
-            ? `<img src="${wine.photoBase64}" alt="${escapeHtml(wine.name)}" loading="lazy" />`
-            : `<div class="wine-card-placeholder">&#127863;</div>`
-          }
-        </div>
-        <div class="wine-card-type-badge ${wine.type || ''}"></div>
-        <div class="wine-card-info">
-          <div class="wine-card-name">${escapeHtml(wine.name)}</div>
-          <div class="wine-card-meta">${escapeHtml(wine.grape || '')} ${wine.year ? '&middot; ' + wine.year : ''}</div>
-          <div class="stock-counter">
-            <button class="stock-btn" onclick="event.stopPropagation(); window.WijnApp.updateStock(${wine.id}, -1)">-</button>
-            <span class="stock-count ${stockClass}">${wine.stock || 0}</span>
-            <button class="stock-btn" onclick="event.stopPropagation(); window.WijnApp.updateStock(${wine.id}, 1)">+</button>
-            <span class="stock-label">fles${(wine.stock || 0) !== 1 ? 'sen' : ''}</span>
-          </div>
-        </div>
-      </div>
-    `;
+    var badgeHtml = '';
+    if (wine.archived) {
+      badgeHtml = '<div class="wine-card-badge badge-archived">Archief</div>';
+    } else if (wine.stock <= 0) {
+      badgeHtml = '<div class="wine-card-badge badge-empty">Op</div>';
+    }
+
+    var drinkBtnHtml = '';
+    if (wine.stock > 0 && !wine.archived) {
+      drinkBtnHtml = '<button class="btn-drink" onclick="event.stopPropagation(); window.WijnApp.drinkWine(' + wine.id + ')">\uD83C\uDF77 Gedronken!</button>';
+    }
+
+    return '<div class="wine-card" onclick="window.WijnApp.navigate(\'wineDetail\', {wineId: ' + wine.id + '})">' +
+      '<div class="wine-card-photo">' +
+        (wine.photoBase64
+          ? '<img src="' + wine.photoBase64 + '" alt="' + escapeHtml(wine.name) + '" loading="lazy" />'
+          : '<div class="wine-card-placeholder">\uD83C\uDF77</div>') +
+        badgeHtml +
+      '</div>' +
+      '<div class="wine-card-type-badge ' + (wine.type || '') + '"></div>' +
+      '<div class="wine-card-info">' +
+        '<div class="wine-card-name">' + escapeHtml(wine.name) + '</div>' +
+        ratingHtml +
+        '<div class="wine-card-meta">' + escapeHtml(wine.grape || '') + (wine.year ? ' \u00B7 ' + wine.year : '') + '</div>' +
+        drinkBtnHtml +
+        '<div class="stock-counter">' +
+          '<button class="stock-btn" onclick="event.stopPropagation(); window.WijnApp.updateStock(' + wine.id + ', -1)">-</button>' +
+          '<span class="stock-count ' + stockClass + '">' + (wine.stock || 0) + '</span>' +
+          '<button class="stock-btn" onclick="event.stopPropagation(); window.WijnApp.updateStock(' + wine.id + ', 1)">+</button>' +
+          '<span class="stock-label">fles' + ((wine.stock || 0) !== 1 ? 'sen' : '') + '</span>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
   }
 
   function filterCellar(filter, btn) {
     cellarFilter = filter;
-
-    // Update active tab
-    document.querySelectorAll('.filter-tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.filter-tab').forEach(function(t) { t.classList.remove('active'); });
     if (btn) btn.classList.add('active');
-
     loadCellarWines();
   }
 
   async function updateStock(id, delta) {
     try {
-      const wine = await window.WijnDB.cellar.updateStock(id, delta);
+      var wine = await window.WijnDB.cellar.updateStock(id, delta);
       if (wine) {
         if (currentPage === 'cellar') {
           await loadCellarStats();
@@ -463,142 +613,127 @@
   // ============================================
 
   function renderAddWinePage() {
-    const wine = editingWine || {};
+    var wine = editingWine || {};
+    var currentStock = editingWine ? (editingWine.stock || 0) : addWineStock;
+    var currentPhoto = editingWine ? editingWine.photoBase64 : (photoData ? photoData.base64 : null);
 
-    return `
-      <div class="add-wine-form">
-        <div class="photo-capture">
-          <div class="photo-preview" id="photoPreview" onclick="document.getElementById('photoInput').click()">
-            ${wine.photoBase64
-              ? `<img src="${wine.photoBase64}" alt="Etiket" />
-                 <button class="photo-remove" onclick="event.stopPropagation(); window.WijnApp.removePhoto()">&#10005;</button>`
-              : `<div class="photo-preview-empty">
-                   <div class="photo-preview-icon">&#128247;</div>
-                   <div class="photo-preview-text">Tik om een foto van het etiket te maken</div>
-                 </div>`
-            }
-          </div>
-          <input type="file"
-                 id="photoInput"
-                 accept="image/*"
-                 capture="environment"
-                 style="display:none"
-                 onchange="window.WijnApp.handlePhoto(this)" />
-        </div>
+    var typeButtons = '';
+    var types = ['rood', 'wit', 'ros\u00e9', 'mousserend', 'dessert'];
+    for (var i = 0; i < types.length; i++) {
+      var t = types[i];
+      var sel = (editingWine ? wine.type === t : selectedWineType === t) ? 'selected' : '';
+      var dotStyle = 'background: var(--color-' + (t === 'ros\u00e9' ? 'rose' : t) + ')';
+      if (t === 'wit') dotStyle += '; border: 1px solid var(--color-border)';
+      typeButtons +=
+        '<button class="wine-type-btn ' + sel + '" data-type="' + t + '" onclick="window.WijnApp.selectWineType(\'' + t + '\', this)">' +
+          '<div class="type-dot" style="' + dotStyle + '"></div>' +
+          '<div class="type-label">' + t.charAt(0).toUpperCase() + t.slice(1) + '</div>' +
+        '</button>';
+    }
 
-        <div class="form-group">
-          <label class="form-label">Naam *</label>
-          <input type="text" class="form-input" id="wineName" placeholder="Bijv. Ch\u00e2teau Margaux" value="${escapeHtml(wine.name || '')}" />
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Type</label>
-          <div class="wine-type-selector">
-            ${['rood', 'wit', 'ros\u00e9', 'mousserend', 'dessert'].map(type => `
-              <button class="wine-type-btn ${wine.type === type ? 'selected' : ''}"
-                      data-type="${type}"
-                      onclick="window.WijnApp.selectWineType('${type}', this)">
-                <div class="type-dot" style="background: var(--color-${type === 'ros\u00e9' ? 'rose' : type})${type === 'wit' ? '; border: 1px solid var(--color-border)' : ''}"></div>
-                <div class="type-label">${type.charAt(0).toUpperCase() + type.slice(1)}</div>
-              </button>
-            `).join('')}
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Druif</label>
-          <input type="text" class="form-input" id="wineGrape" placeholder="Bijv. Cabernet Sauvignon" value="${escapeHtml(wine.grape || '')}" />
-        </div>
-
-        <div class="flex gap-12">
-          <div class="form-group flex-1">
-            <label class="form-label">Regio</label>
-            <input type="text" class="form-input" id="wineRegion" placeholder="Bijv. Bordeaux" value="${escapeHtml(wine.region || '')}" />
-          </div>
-          <div class="form-group flex-1">
-            <label class="form-label">Land</label>
-            <input type="text" class="form-input" id="wineCountry" placeholder="Bijv. Frankrijk" value="${escapeHtml(wine.country || '')}" />
-          </div>
-        </div>
-
-        <div class="flex gap-12">
-          <div class="form-group flex-1">
-            <label class="form-label">Jaar</label>
-            <input type="number" class="form-input" id="wineYear" placeholder="Bijv. 2020" min="1900" max="2099" value="${wine.year || ''}" />
-          </div>
-          <div class="form-group flex-1">
-            <label class="form-label">Prijsklasse</label>
-            <select class="form-input" id="winePriceRange">
-              <option value="">Kies...</option>
-              <option value="budget" ${wine.priceRange === 'budget' ? 'selected' : ''}>Budget (&lt; \u20ac7)</option>
-              <option value="midden" ${wine.priceRange === 'midden' ? 'selected' : ''}>Midden (\u20ac7-15)</option>
-              <option value="premium" ${wine.priceRange === 'premium' ? 'selected' : ''}>Premium (&gt; \u20ac15)</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Aantal flessen</label>
-          <div class="stock-counter-large">
-            <button class="stock-btn-large" onclick="window.WijnApp.adjustAddStock(-1)">-</button>
-            <div>
-              <div class="stock-count-large" id="addWineStock">${wine.stock || 1}</div>
-              <div class="stock-unit">fles${(wine.stock || 1) !== 1 ? 'sen' : ''}</div>
-            </div>
-            <button class="stock-btn-large" onclick="window.WijnApp.adjustAddStock(1)">+</button>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Notities</label>
-          <textarea class="form-input" id="wineNotes" placeholder="Proefnotities, gelegenheid, etc.">${escapeHtml(wine.notes || '')}</textarea>
-        </div>
-
-        <button class="btn btn-primary btn-block mt-16" onclick="window.WijnApp.saveWine()">
-          ${editingWine ? '&#10004; Opslaan' : '&#10133; Toevoegen aan kelder'}
-        </button>
-
-        ${editingWine ? `
-          <button class="btn btn-danger btn-block mt-8" onclick="window.WijnApp.deleteWine(${editingWine.id})">
-            &#128465; Wijn verwijderen
-          </button>
-        ` : ''}
-      </div>
-    `;
+    return '<div class="add-wine-form">' +
+      '<div class="photo-capture">' +
+        '<div class="photo-preview" id="photoPreview" onclick="document.getElementById(\'photoInput\').click()">' +
+          (currentPhoto
+            ? '<img src="' + currentPhoto + '" alt="Etiket" />' +
+              '<button class="photo-remove" onclick="event.stopPropagation(); window.WijnApp.removePhoto()">\u2715</button>'
+            : '<div class="photo-preview-empty">' +
+                '<div class="photo-preview-icon">\uD83D\uDCF7</div>' +
+                '<div class="photo-preview-text">Tik om een foto van het etiket te maken</div>' +
+              '</div>') +
+        '</div>' +
+        '<input type="file" id="photoInput" accept="image/*" capture="environment" style="display:none" onchange="window.WijnApp.handlePhoto(this)" />' +
+      '</div>' +
+      '<div class="form-group">' +
+        '<label class="form-label">Naam *</label>' +
+        '<input type="text" class="form-input" id="wineName" placeholder="Bijv. Ch\u00e2teau Margaux" value="' + escapeHtml(wine.name || '') + '" />' +
+      '</div>' +
+      '<div class="form-group">' +
+        '<label class="form-label">Type</label>' +
+        '<div class="wine-type-selector">' + typeButtons + '</div>' +
+      '</div>' +
+      '<div class="form-group">' +
+        '<label class="form-label">Druif</label>' +
+        '<input type="text" class="form-input" id="wineGrape" placeholder="Bijv. Cabernet Sauvignon" value="' + escapeHtml(wine.grape || '') + '" />' +
+      '</div>' +
+      '<div class="flex gap-12">' +
+        '<div class="form-group flex-1">' +
+          '<label class="form-label">Regio</label>' +
+          '<input type="text" class="form-input" id="wineRegion" placeholder="Bijv. Bordeaux" value="' + escapeHtml(wine.region || '') + '" />' +
+        '</div>' +
+        '<div class="form-group flex-1">' +
+          '<label class="form-label">Land</label>' +
+          '<input type="text" class="form-input" id="wineCountry" placeholder="Bijv. Frankrijk" value="' + escapeHtml(wine.country || '') + '" />' +
+        '</div>' +
+      '</div>' +
+      '<div class="flex gap-12">' +
+        '<div class="form-group flex-1">' +
+          '<label class="form-label">Jaar</label>' +
+          '<input type="number" class="form-input" id="wineYear" placeholder="Bijv. 2020" min="1900" max="2099" value="' + (wine.year || '') + '" />' +
+        '</div>' +
+        '<div class="form-group flex-1">' +
+          '<label class="form-label">Prijsklasse</label>' +
+          '<select class="form-input" id="winePriceRange">' +
+            '<option value="">Kies...</option>' +
+            '<option value="budget"' + (wine.priceRange === 'budget' ? ' selected' : '') + '>Budget (&lt; \u20ac7)</option>' +
+            '<option value="midden"' + (wine.priceRange === 'midden' ? ' selected' : '') + '>Midden (\u20ac7-15)</option>' +
+            '<option value="premium"' + (wine.priceRange === 'premium' ? ' selected' : '') + '>Premium (&gt; \u20ac15)</option>' +
+          '</select>' +
+        '</div>' +
+      '</div>' +
+      '<div class="form-group">' +
+        '<label class="form-label">Aantal flessen</label>' +
+        '<div class="stock-counter-large">' +
+          '<button class="stock-btn-large" onclick="window.WijnApp.adjustAddStock(-1)">-</button>' +
+          '<div>' +
+            '<div class="stock-count-large" id="addWineStock">' + currentStock + '</div>' +
+            '<div class="stock-unit">' + (currentStock !== 1 ? 'flessen' : 'fles') + '</div>' +
+          '</div>' +
+          '<button class="stock-btn-large" onclick="window.WijnApp.adjustAddStock(1)">+</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="form-group">' +
+        '<label class="form-label">Notities</label>' +
+        '<textarea class="form-input" id="wineNotes" placeholder="Proefnotities, gelegenheid, etc.">' + escapeHtml(wine.notes || '') + '</textarea>' +
+      '</div>' +
+      '<button class="btn btn-primary btn-block mt-16" onclick="window.WijnApp.saveWine()">' +
+        (editingWine ? '\u2714 Opslaan' : '\u2795 Toevoegen aan kelder') +
+      '</button>' +
+      (editingWine
+        ? '<button class="btn btn-danger btn-block mt-8" onclick="window.WijnApp.deleteWine(' + editingWine.id + ')">\uD83D\uDDD1 Wijn verwijderen</button>'
+        : '') +
+    '</div>';
   }
-
-  let addWineStock = 1;
-  let selectedWineType = '';
-  let photoData = null;
 
   function initAddWinePage() {
     if (editingWine) {
-      addWineStock = editingWine.stock || 1;
+      addWineStock = editingWine.stock || 0;
       selectedWineType = editingWine.type || '';
       photoData = editingWine.photoBase64 ? {
         base64: editingWine.photoBase64,
         mimeType: editingWine.photoMimeType
       } : null;
-    } else {
-      addWineStock = 1;
-      selectedWineType = '';
-      photoData = null;
+    } else if (!editingWine && currentPage === 'addWine') {
+      if (!photoData) {
+        addWineStock = 1;
+        selectedWineType = '';
+      }
     }
   }
 
   function selectWineType(type, btn) {
     selectedWineType = type;
-    document.querySelectorAll('.wine-type-btn').forEach(b => b.classList.remove('selected'));
-    btn.classList.add('selected');
+    document.querySelectorAll('.wine-type-btn').forEach(function(b) { b.classList.remove('selected'); });
+    if (btn) btn.classList.add('selected');
   }
 
   function adjustAddStock(delta) {
     addWineStock = Math.max(0, addWineStock + delta);
-    const el = document.getElementById('addWineStock');
+    var el = document.getElementById('addWineStock');
     if (el) {
       el.textContent = addWineStock;
-      el.nextElementSibling && (el.parentElement.querySelector('.stock-unit').textContent =
-        addWineStock !== 1 ? 'flessen' : 'fles');
+      var unitEl = el.parentElement.querySelector('.stock-unit');
+      if (unitEl) unitEl.textContent = addWineStock !== 1 ? 'flessen' : 'fles';
     }
   }
 
@@ -606,15 +741,14 @@
     if (!input.files || !input.files[0]) return;
 
     try {
-      const result = await window.ImageService.compressImage(input.files[0]);
+      var result = await window.ImageService.compressImage(input.files[0]);
       photoData = result;
 
-      const preview = document.getElementById('photoPreview');
+      var preview = document.getElementById('photoPreview');
       if (preview) {
-        preview.innerHTML = `
-          <img src="${result.base64}" alt="Etiket" />
-          <button class="photo-remove" onclick="event.stopPropagation(); window.WijnApp.removePhoto()">&#10005;</button>
-        `;
+        preview.innerHTML =
+          '<img src="' + result.base64 + '" alt="Etiket" />' +
+          '<button class="photo-remove" onclick="event.stopPropagation(); window.WijnApp.removePhoto()">\u2715</button>';
       }
     } catch(e) {
       showToast('Kon foto niet verwerken', 'error');
@@ -623,29 +757,27 @@
 
   function removePhoto() {
     photoData = null;
-    const preview = document.getElementById('photoPreview');
+    var preview = document.getElementById('photoPreview');
     if (preview) {
-      preview.innerHTML = `
-        <div class="photo-preview-empty">
-          <div class="photo-preview-icon">&#128247;</div>
-          <div class="photo-preview-text">Tik om een foto van het etiket te maken</div>
-        </div>
-      `;
+      preview.innerHTML =
+        '<div class="photo-preview-empty">' +
+          '<div class="photo-preview-icon">\uD83D\uDCF7</div>' +
+          '<div class="photo-preview-text">Tik om een foto van het etiket te maken</div>' +
+        '</div>';
     }
-    // Reset file input
-    const input = document.getElementById('photoInput');
+    var input = document.getElementById('photoInput');
     if (input) input.value = '';
   }
 
   async function saveWine() {
-    const name = document.getElementById('wineName').value.trim();
+    var name = document.getElementById('wineName').value.trim();
     if (!name) {
       showToast('Vul een naam in', 'error');
       return;
     }
 
-    const wineData = {
-      name,
+    var wineData = {
+      name: name,
       type: selectedWineType || 'rood',
       grape: document.getElementById('wineGrape').value.trim(),
       region: document.getElementById('wineRegion').value.trim(),
@@ -662,6 +794,7 @@
       if (editingWine) {
         wineData.id = editingWine.id;
         wineData.dateAdded = editingWine.dateAdded;
+        wineData.archived = editingWine.archived || false;
         await window.WijnDB.cellar.updateWine(wineData);
         showToast('Wijn bijgewerkt!', 'success');
       } else {
@@ -670,6 +803,9 @@
       }
 
       editingWine = null;
+      photoData = null;
+      selectedWineType = '';
+      addWineStock = 1;
       navigate('cellar');
     } catch(e) {
       showToast('Fout bij opslaan', 'error');
@@ -677,7 +813,7 @@
   }
 
   async function deleteWine(id) {
-    if (!confirm('Weet je zeker dat je deze wijn wilt verwijderen?')) return;
+    if (!confirm('Weet je zeker dat je deze wijn wilt verwijderen? Dit kan niet ongedaan worden.')) return;
 
     try {
       await window.WijnDB.cellar.deleteWine(id);
@@ -689,93 +825,11 @@
     }
   }
 
-  // ============================================
-  // WINE DETAIL PAGE
-  // ============================================
-
-  function renderWineDetailPage() {
-    return `<div id="wineDetailContent"><div class="loading-screen"><div class="loading-icon">&#127863;</div><p>Laden...</p></div></div>`;
-  }
-
-  async function initWineDetailPage() {
-    const container = document.getElementById('wineDetailContent');
-    if (!container || !currentWineId) return;
-
-    try {
-      const wine = await window.WijnDB.cellar.getWine(currentWineId);
-      if (!wine) {
-        container.innerHTML = '<div class="empty-state"><h2>Wijn niet gevonden</h2></div>';
-        return;
-      }
-
-      const stockClass = wine.stock <= 0 ? 'low' : wine.stock <= 2 ? 'medium' : 'good';
-      const stockPercent = Math.min(100, (wine.stock / 12) * 100);
-
-      container.innerHTML = `
-        <div class="wine-detail-photo">
-          ${wine.photoBase64
-            ? `<img src="${wine.photoBase64}" alt="${escapeHtml(wine.name)}" />`
-            : `<div class="wine-detail-placeholder">&#127863;</div>`
-          }
-        </div>
-
-        <div class="wine-detail-body">
-          <h1 class="wine-detail-name">${escapeHtml(wine.name)}</h1>
-          <div class="wine-detail-type">
-            <div class="alt-wine-dot ${wine.type || ''}"></div>
-            ${(wine.type || 'Onbekend').charAt(0).toUpperCase() + (wine.type || 'onbekend').slice(1)}
-            ${wine.year ? ' &middot; ' + wine.year : ''}
-          </div>
-
-          <div class="wine-detail-meta">
-            ${wine.grape ? `<div class="meta-item"><div class="meta-label">Druif</div><div class="meta-value">${escapeHtml(wine.grape)}</div></div>` : ''}
-            ${wine.region ? `<div class="meta-item"><div class="meta-label">Regio</div><div class="meta-value">${escapeHtml(wine.region)}</div></div>` : ''}
-            ${wine.country ? `<div class="meta-item"><div class="meta-label">Land</div><div class="meta-value">${escapeHtml(wine.country)}</div></div>` : ''}
-            ${wine.priceRange ? `<div class="meta-item"><div class="meta-label">Prijsklasse</div><div class="meta-value">${wine.priceRange.charAt(0).toUpperCase() + wine.priceRange.slice(1)}</div></div>` : ''}
-          </div>
-
-          <div class="wine-detail-stock">
-            <h3>Voorraad</h3>
-            <div class="stock-counter-large">
-              <button class="stock-btn-large" onclick="window.WijnApp.updateStock(${wine.id}, -1)">-</button>
-              <div>
-                <div class="stock-count-large">${wine.stock || 0}</div>
-                <div class="stock-unit">${(wine.stock || 0) !== 1 ? 'flessen' : 'fles'}</div>
-              </div>
-              <button class="stock-btn-large" onclick="window.WijnApp.updateStock(${wine.id}, 1)">+</button>
-            </div>
-            <div class="stock-bar">
-              <div class="stock-bar-fill ${stockClass}" style="width: ${stockPercent}%"></div>
-            </div>
-          </div>
-
-          ${wine.notes ? `
-            <div class="wine-detail-notes">
-              <h3>Notities</h3>
-              <p>${escapeHtml(wine.notes)}</p>
-            </div>
-          ` : ''}
-
-          <div class="detail-actions">
-            <button class="btn btn-secondary flex-1" onclick="window.WijnApp.editWine(${wine.id})">
-              &#9998; Bewerken
-            </button>
-            <button class="btn btn-danger flex-1" onclick="window.WijnApp.deleteWine(${wine.id})">
-              &#128465; Verwijderen
-            </button>
-          </div>
-        </div>
-      `;
-    } catch(e) {
-      container.innerHTML = '<div class="empty-state"><h2>Fout bij laden</h2></div>';
-    }
-  }
-
   async function editWine(id) {
     try {
-      const wine = await window.WijnDB.cellar.getWine(id);
+      var wine = await window.WijnDB.cellar.getWine(id);
       if (wine) {
-        navigate('addWine', { wine });
+        navigate('addWine', { wine: wine });
       }
     } catch(e) {
       showToast('Kon wijn niet laden', 'error');
@@ -783,36 +837,736 @@
   }
 
   // ============================================
-  // PAGE INIT DISPATCHER
+  // WINE DETAIL PAGE
   // ============================================
 
-  function initPage() {
-    switch (currentPage) {
-      case 'pairing': initPairingPage(); break;
-      case 'cellar': initCellarPage(); break;
-      case 'addWine': initAddWinePage(); break;
-      case 'wineDetail': initWineDetailPage(); break;
+  function renderWineDetailPage() {
+    return '<div id="wineDetailContent"><div class="loading-screen"><div class="loading-icon">\uD83C\uDF77</div><p>Laden...</p></div></div>';
+  }
+
+  async function initWineDetailPage() {
+    var container = document.getElementById('wineDetailContent');
+    if (!container || !currentWineId) return;
+
+    try {
+      var wine = await window.WijnDB.cellar.getWine(currentWineId);
+      if (!wine) {
+        container.innerHTML = '<div class="empty-state"><h2>Wijn niet gevonden</h2></div>';
+        return;
+      }
+
+      var stockClass = wine.stock <= 0 ? 'low' : wine.stock <= 2 ? 'medium' : 'good';
+      var stockPercent = Math.min(100, (wine.stock / 12) * 100);
+
+      // Load reviews for this wine
+      var reviews = [];
+      try {
+        reviews = await window.WijnDB.reviews.getReviewsForWine(wine.id);
+      } catch(e) {}
+
+      // Calculate average rating
+      var avgRating = null;
+      var ratingCount = 0;
+      if (reviews.length > 0) {
+        var ratedReviews = reviews.filter(function(r) { return r.rating; });
+        if (ratedReviews.length > 0) {
+          var sum = ratedReviews.reduce(function(s, r) { return s + r.rating; }, 0);
+          avgRating = sum / ratedReviews.length;
+          ratingCount = ratedReviews.length;
+        }
+      }
+
+      // Check for fingerprint matches (other instances)
+      var hasOtherInstances = false;
+      if (wine.wineFingerprint) {
+        try {
+          var fingerprintMatches = await window.WijnDB.cellar.findByFingerprint(wine.wineFingerprint);
+          hasOtherInstances = fingerprintMatches.length > 1;
+        } catch(e) {}
+      }
+
+      // Build metadata grid
+      var metaHtml = '';
+      if (wine.grape) metaHtml += '<div class="meta-item"><div class="meta-label">Druif</div><div class="meta-value">' + escapeHtml(wine.grape) + '</div></div>';
+      if (wine.region) metaHtml += '<div class="meta-item"><div class="meta-label">Regio</div><div class="meta-value">' + escapeHtml(wine.region) + '</div></div>';
+      if (wine.country) metaHtml += '<div class="meta-item"><div class="meta-label">Land</div><div class="meta-value">' + escapeHtml(wine.country) + '</div></div>';
+      if (wine.priceRange) metaHtml += '<div class="meta-item"><div class="meta-label">Prijsklasse</div><div class="meta-value">' + (wine.priceRange.charAt(0).toUpperCase() + wine.priceRange.slice(1)) + '</div></div>';
+
+      // Build reviews section
+      var reviewsHtml = '<div class="wine-detail-reviews">' +
+        '<div class="reviews-header">' +
+          '<h3>Beoordelingen</h3>' +
+          '<button class="btn btn-small btn-primary" onclick="window.WijnApp.showReviewModal(' + wine.id + ')">+ Beoordeling</button>' +
+        '</div>';
+
+      if (avgRating !== null) {
+        reviewsHtml += '<div class="reviews-avg">' +
+          renderStars(avgRating, 'large') +
+          '<span class="reviews-avg-text">' + avgRating.toFixed(1) + ' gemiddeld \u00B7 ' + ratingCount + ' beoordeling' + (ratingCount !== 1 ? 'en' : '') + '</span>' +
+        '</div>';
+      }
+
+      if (reviews.length > 0) {
+        for (var i = 0; i < reviews.length; i++) {
+          var review = reviews[i];
+          var personName = 'Onbekend';
+          if (review.personId) {
+            var person = personCache.find(function(p) { return p.id === review.personId; });
+            if (person) personName = person.name;
+          }
+
+          reviewsHtml += '<div class="review-item">' +
+            '<div class="review-item-header">' +
+              '<span class="review-person">' + escapeHtml(personName) + '</span>' +
+              (review.rating ? renderMiniStars(review.rating) : '') +
+            '</div>' +
+            (review.occasion ? '<div class="review-occasion">' + occasionLabel(review.occasion) + '</div>' : '') +
+            (review.comment ? '<div class="review-comment">' + escapeHtml(review.comment) + '</div>' : '') +
+            '<div class="review-footer">' +
+              '<span class="review-date">' + formatDate(review.date) + '</span>' +
+              '<button class="btn-text" onclick="window.WijnApp.showReviewModal(' + wine.id + ', ' + review.id + ')">Bewerken</button>' +
+            '</div>' +
+          '</div>';
+        }
+      } else {
+        reviewsHtml += '<div class="reviews-empty"><p>Nog geen beoordelingen. Voeg de eerste toe!</p></div>';
+      }
+
+      if (hasOtherInstances && wine.wineFingerprint) {
+        reviewsHtml += '<div class="reviews-history-link">' +
+          '<button class="btn-text" onclick="window.WijnApp.navigate(\'wineHistory\', {wineId: ' + wine.id + ', fingerprint: \'' + escapeHtml(wine.wineFingerprint) + '\'})">' +
+            '\uD83D\uDCDC Bekijk eerdere beoordelingen' +
+          '</button>' +
+        '</div>';
+      }
+
+      reviewsHtml += '</div>';
+
+      // Build action buttons
+      var actionsHtml = '<div class="detail-actions">' +
+        '<button class="btn btn-secondary flex-1" onclick="window.WijnApp.editWine(' + wine.id + ')">\u270E Bewerken</button>';
+
+      if (wine.stock <= 0 && !wine.archived) {
+        actionsHtml += '<button class="btn btn-secondary flex-1" onclick="window.WijnApp.archiveWine(' + wine.id + ')">\uD83D\uDCE6 Archiveren</button>';
+      }
+      if (wine.archived) {
+        actionsHtml += '<button class="btn btn-secondary flex-1" onclick="window.WijnApp.unarchiveWine(' + wine.id + ')">\u21A9 Terugzetten</button>';
+      }
+      actionsHtml += '<button class="btn btn-danger flex-1" onclick="window.WijnApp.deleteWine(' + wine.id + ')">\uD83D\uDDD1 Verwijderen</button>';
+      actionsHtml += '</div>';
+
+      container.innerHTML =
+        '<div class="wine-detail-photo">' +
+          (wine.photoBase64
+            ? '<img src="' + wine.photoBase64 + '" alt="' + escapeHtml(wine.name) + '" />'
+            : '<div class="wine-detail-placeholder">\uD83C\uDF77</div>') +
+        '</div>' +
+        '<div class="wine-detail-body">' +
+          '<h1 class="wine-detail-name">' + escapeHtml(wine.name) + '</h1>' +
+          '<div class="wine-detail-type">' +
+            '<div class="alt-wine-dot ' + (wine.type || '') + '"></div>' +
+            (wine.type ? wine.type.charAt(0).toUpperCase() + wine.type.slice(1) : 'Onbekend') +
+            (wine.year ? ' \u00B7 ' + wine.year : '') +
+          '</div>' +
+          (metaHtml ? '<div class="wine-detail-meta">' + metaHtml + '</div>' : '') +
+          '<div class="wine-detail-stock">' +
+            '<h3>Voorraad</h3>' +
+            '<div class="stock-counter-large">' +
+              '<button class="stock-btn-large" onclick="window.WijnApp.updateStock(' + wine.id + ', -1)">-</button>' +
+              '<div>' +
+                '<div class="stock-count-large">' + (wine.stock || 0) + '</div>' +
+                '<div class="stock-unit">' + ((wine.stock || 0) !== 1 ? 'flessen' : 'fles') + '</div>' +
+              '</div>' +
+              '<button class="stock-btn-large" onclick="window.WijnApp.updateStock(' + wine.id + ', 1)">+</button>' +
+            '</div>' +
+            '<div class="stock-bar">' +
+              '<div class="stock-bar-fill ' + stockClass + '" style="width: ' + stockPercent + '%"></div>' +
+            '</div>' +
+          '</div>' +
+          reviewsHtml +
+          (wine.notes ? '<div class="wine-detail-notes"><h3>Notities</h3><p>' + escapeHtml(wine.notes) + '</p></div>' : '') +
+          actionsHtml +
+        '</div>';
+    } catch(e) {
+      container.innerHTML = '<div class="empty-state"><h2>Fout bij laden</h2><p>' + escapeHtml(e.message || '') + '</p></div>';
     }
   }
 
-  function goBack() {
-    editingWine = null;
-    if (currentPage === 'wineDetail' || currentPage === 'addWine') {
-      navigate('cellar');
+  async function archiveWine(id) {
+    try {
+      await window.WijnDB.cellar.archiveWine(id);
+      showToast('Wijn gearchiveerd', 'success');
+      render();
+    } catch(e) {
+      showToast('Fout bij archiveren', 'error');
+    }
+  }
+
+  async function unarchiveWine(id) {
+    try {
+      await window.WijnDB.cellar.unarchiveWine(id);
+      showToast('Wijn teruggezet', 'success');
+      render();
+    } catch(e) {
+      showToast('Fout bij terugzetten', 'error');
+    }
+  }
+
+  // ============================================
+  // TOP WIJNEN PAGE
+  // ============================================
+
+  function renderTopWijnenPage() {
+    return '<div class="top-hero">' +
+      '<div class="top-hero-icon">\uD83C\uDFC6</div>' +
+      '<h1>Top Wijnen</h1>' +
+      '<p>De best beoordeelde wijnen in jouw kelder</p>' +
+    '</div>' +
+    '<div class="filter-tabs" id="topFilterTabs">' +
+      '<button class="filter-tab ' + (topFilter === 'alle' ? 'active' : '') + '" onclick="window.WijnApp.filterTop(\'alle\', this)">Alle</button>' +
+      '<button class="filter-tab ' + (topFilter === 'borrel' ? 'active' : '') + '" onclick="window.WijnApp.filterTop(\'borrel\', this)">\uD83E\uDD42 Borrel</button>' +
+      '<button class="filter-tab ' + (topFilter === 'diner' ? 'active' : '') + '" onclick="window.WijnApp.filterTop(\'diner\', this)">\uD83C\uDF7D\uFE0F Diner</button>' +
+      '<button class="filter-tab ' + (topFilter === 'feest' ? 'active' : '') + '" onclick="window.WijnApp.filterTop(\'feest\', this)">\uD83C\uDF89 Feest</button>' +
+      '<button class="filter-tab ' + (topFilter === 'zomaar' ? 'active' : '') + '" onclick="window.WijnApp.filterTop(\'zomaar\', this)">\uD83D\uDE0A Zomaar</button>' +
+    '</div>' +
+    '<div id="topContent" class="top-list"></div>';
+  }
+
+  async function initTopWijnenPage() {
+    await loadTopWines();
+  }
+
+  async function loadTopWines() {
+    var container = document.getElementById('topContent');
+    if (!container) return;
+
+    try {
+      var allReviews = await window.WijnDB.reviews.getAllReviews();
+
+      // Filter by occasion if needed
+      var filteredReviews = allReviews;
+      if (topFilter !== 'alle') {
+        filteredReviews = allReviews.filter(function(r) { return r.occasion === topFilter; });
+      }
+
+      // Group by wineId and calculate averages
+      var wineScores = {};
+      for (var i = 0; i < filteredReviews.length; i++) {
+        var r = filteredReviews[i];
+        if (!r.rating || !r.wineId) continue;
+        if (!wineScores[r.wineId]) {
+          wineScores[r.wineId] = { wineId: r.wineId, total: 0, count: 0 };
+        }
+        wineScores[r.wineId].total += r.rating;
+        wineScores[r.wineId].count++;
+      }
+
+      var ranked = Object.values(wineScores)
+        .map(function(s) { return { wineId: s.wineId, avg: s.total / s.count, count: s.count }; })
+        .sort(function(a, b) {
+          if (b.avg !== a.avg) return b.avg - a.avg;
+          return b.count - a.count;
+        })
+        .slice(0, 20);
+
+      if (ranked.length === 0) {
+        container.innerHTML =
+          '<div class="empty-state">' +
+            '<div class="empty-state-icon">\uD83C\uDFC6</div>' +
+            '<h2>Nog geen beoordelingen</h2>' +
+            '<p>Beoordeel wijnen om de ranking te zien. Gebruik de "Gedronken!" knop of voeg beoordelingen toe bij een wijn.</p>' +
+          '</div>';
+        return;
+      }
+
+      // Load wine data for each ranked item
+      var html = '';
+      for (var j = 0; j < ranked.length; j++) {
+        var item = ranked[j];
+        var wine = null;
+        try { wine = await window.WijnDB.cellar.getWine(item.wineId); } catch(e) {}
+        if (!wine) continue;
+
+        var rank = j + 1;
+        var rankIcon = '';
+        if (rank === 1) rankIcon = '\uD83E\uDD47';
+        else if (rank === 2) rankIcon = '\uD83E\uDD48';
+        else if (rank === 3) rankIcon = '\uD83E\uDD49';
+        else rankIcon = '#' + rank;
+
+        html += '<div class="top-item" onclick="window.WijnApp.navigate(\'wineDetail\', {wineId: ' + wine.id + '})">' +
+          '<div class="top-rank">' + rankIcon + '</div>' +
+          '<div class="top-photo">' +
+            (wine.photoBase64
+              ? '<img src="' + wine.photoBase64 + '" alt="' + escapeHtml(wine.name) + '" loading="lazy" />'
+              : '<div class="top-photo-placeholder">\uD83C\uDF77</div>') +
+          '</div>' +
+          '<div class="top-info">' +
+            '<div class="top-wine-name">' + escapeHtml(wine.name) + '</div>' +
+            '<div class="top-wine-rating">' + renderMiniStars(item.avg) + '</div>' +
+            '<div class="top-wine-meta">' + item.avg.toFixed(1) + ' gemiddeld \u00B7 ' + item.count + ' beoordeling' + (item.count !== 1 ? 'en' : '') + '</div>' +
+          '</div>' +
+        '</div>';
+      }
+
+      container.innerHTML = html;
+    } catch(e) {
+      container.innerHTML = '<p style="padding:16px;color:var(--color-error);">Fout bij laden van top wijnen.</p>';
+    }
+  }
+
+  function filterTop(filter, btn) {
+    topFilter = filter;
+    document.querySelectorAll('#topFilterTabs .filter-tab').forEach(function(t) { t.classList.remove('active'); });
+    if (btn) btn.classList.add('active');
+    loadTopWines();
+  }
+
+  // ============================================
+  // WINE HISTORY PAGE
+  // ============================================
+
+  function renderWineHistoryPage() {
+    return '<div id="wineHistoryContent"><div class="loading-screen"><div class="loading-icon">\uD83C\uDF77</div><p>Laden...</p></div></div>';
+  }
+
+  async function initWineHistoryPage() {
+    var container = document.getElementById('wineHistoryContent');
+    if (!container) return;
+
+    try {
+      var wine = null;
+      if (currentWineId) {
+        wine = await window.WijnDB.cellar.getWine(currentWineId);
+      }
+
+      var fingerprint = currentWineFingerprint || (wine ? wine.wineFingerprint : null);
+      if (!fingerprint) {
+        container.innerHTML = '<div class="empty-state"><h2>Geen wijngeschiedenis beschikbaar</h2></div>';
+        return;
+      }
+
+      // Get all reviews matching this fingerprint
+      var reviews = await window.WijnDB.reviews.getReviewsByFingerprint(fingerprint);
+
+      // Get all wine instances with this fingerprint
+      var wineInstances = await window.WijnDB.cellar.findByFingerprint(fingerprint);
+      var wineMap = {};
+      for (var w = 0; w < wineInstances.length; w++) {
+        wineMap[wineInstances[w].id] = wineInstances[w];
+      }
+
+      var html = '<div class="history-header">' +
+        '<h2>' + escapeHtml(wine ? wine.name : 'Wijngeschiedenis') + '</h2>' +
+        '<p>' + reviews.length + ' beoordeling' + (reviews.length !== 1 ? 'en' : '') + ' over ' + wineInstances.length + ' exempla' + (wineInstances.length !== 1 ? 'ren' : 'ar') + '</p>' +
+      '</div>';
+
+      if (reviews.length === 0) {
+        html += '<div class="empty-state"><p>Geen beoordelingen gevonden voor deze wijn.</p></div>';
+        container.innerHTML = html;
+        return;
+      }
+
+      // Sort reviews by date descending
+      reviews.sort(function(a, b) { return new Date(b.date) - new Date(a.date); });
+
+      for (var i = 0; i < reviews.length; i++) {
+        var review = reviews[i];
+        var personName = 'Onbekend';
+        if (review.personId) {
+          var person = personCache.find(function(p) { return p.id === review.personId; });
+          if (person) personName = person.name;
+        }
+
+        var instanceWine = wineMap[review.wineId];
+        var instanceLabel = instanceWine ? escapeHtml(instanceWine.name) : 'Onbekend exemplaar';
+        if (instanceWine && instanceWine.year) instanceLabel += ' (' + instanceWine.year + ')';
+
+        html += '<div class="review-item">' +
+          '<div class="review-item-header">' +
+            '<span class="review-person">' + escapeHtml(personName) + '</span>' +
+            (review.rating ? renderMiniStars(review.rating) : '') +
+          '</div>' +
+          (review.occasion ? '<div class="review-occasion">' + occasionLabel(review.occasion) + '</div>' : '') +
+          (review.comment ? '<div class="review-comment">' + escapeHtml(review.comment) + '</div>' : '') +
+          '<div class="review-footer">' +
+            '<span class="review-date">' + formatDate(review.date) + '</span>' +
+            '<span class="review-instance">' + instanceLabel + '</span>' +
+          '</div>' +
+        '</div>';
+      }
+
+      container.innerHTML = html;
+    } catch(e) {
+      container.innerHTML = '<div class="empty-state"><h2>Fout bij laden</h2></div>';
+    }
+  }
+
+  // ============================================
+  // MODAL SYSTEM
+  // ============================================
+
+  function showModal(html) {
+    var existing = document.getElementById('modalOverlay');
+    if (existing) existing.remove();
+
+    var overlay = document.createElement('div');
+    overlay.id = 'modalOverlay';
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML =
+      '<div class="modal-backdrop" onclick="window.WijnApp.closeModal()"></div>' +
+      '<div class="modal-container">' +
+        '<div class="modal-handle"></div>' +
+        html +
+      '</div>';
+
+    document.body.appendChild(overlay);
+
+    // Trigger animation
+    requestAnimationFrame(function() {
+      overlay.classList.add('modal-visible');
+    });
+  }
+
+  function closeModal() {
+    var overlay = document.getElementById('modalOverlay');
+    if (overlay) {
+      overlay.classList.remove('modal-visible');
+      setTimeout(function() {
+        overlay.remove();
+      }, 300);
+    }
+    // Reset modal state
+    currentModalWineId = null;
+    editingReviewId = null;
+    editingReviewDate = null;
+    currentRating = 0;
+    selectedOccasion = '';
+    selectedPersonId = null;
+    selectedPersonName = '';
+  }
+
+  // ============================================
+  // REVIEW MODAL
+  // ============================================
+
+  async function showReviewModal(wineId, existingReviewId) {
+    currentModalWineId = wineId;
+    editingReviewId = null;
+    editingReviewDate = null;
+    currentRating = 0;
+    selectedOccasion = '';
+    selectedPersonId = null;
+    selectedPersonName = '';
+
+    var title = 'Beoordeling toevoegen';
+    var deleteBtn = '';
+    var personValue = '';
+    var commentValue = '';
+
+    if (existingReviewId) {
+      try {
+        var review = await window.WijnDB.reviews.getReview(existingReviewId);
+        if (review) {
+          editingReviewId = review.id;
+          editingReviewDate = review.date;
+          currentRating = review.rating || 0;
+          selectedOccasion = review.occasion || '';
+          title = 'Beoordeling bewerken';
+          commentValue = review.comment || '';
+
+          if (review.personId) {
+            selectedPersonId = review.personId;
+            var person = personCache.find(function(p) { return p.id === review.personId; });
+            if (person) {
+              selectedPersonName = person.name;
+              personValue = person.name;
+            }
+          }
+
+          deleteBtn = '<button class="btn btn-danger btn-block mt-8" onclick="window.WijnApp.deleteReview(' + review.id + ')">\uD83D\uDDD1 Verwijderen</button>';
+        }
+      } catch(e) {}
+    }
+
+    // Build star buttons
+    var starsHtml = '';
+    for (var s = 1; s <= 5; s++) {
+      var starClass = s <= currentRating ? 'star-btn active' : 'star-btn';
+      starsHtml += '<button class="' + starClass + '" data-rating="' + s + '" onclick="window.WijnApp.setRating(' + s + ')">' +
+        (s <= currentRating ? '\u2605' : '\u2606') +
+      '</button>';
+    }
+
+    // Build occasion chips
+    var occasions = ['borrel', 'diner', 'feest', 'zomaar'];
+    var occasionChipsHtml = '';
+    for (var o = 0; o < occasions.length; o++) {
+      var occ = occasions[o];
+      var occSelected = selectedOccasion === occ ? 'selected' : '';
+      occasionChipsHtml += '<button class="occasion-chip ' + occSelected + '" onclick="window.WijnApp.selectOccasion(\'' + occ + '\')">' + occasionLabel(occ) + '</button>';
+    }
+
+    var html =
+      '<div class="modal-content">' +
+        '<h2 class="modal-title">' + title + '</h2>' +
+        '<div class="form-group">' +
+          '<label class="form-label">Persoon</label>' +
+          '<div class="person-autocomplete" id="personAutocomplete">' +
+            '<input type="text" class="form-input" id="personInput" placeholder="Naam van de proever..." value="' + escapeHtml(personValue) + '" autocomplete="off" />' +
+            '<div class="person-dropdown hidden" id="personDropdown"></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="form-group">' +
+          '<label class="form-label">Beoordeling</label>' +
+          '<div class="star-rating" id="starRating">' + starsHtml + '</div>' +
+        '</div>' +
+        '<div class="form-group">' +
+          '<label class="form-label">Gelegenheid</label>' +
+          '<div class="occasion-chips">' + occasionChipsHtml + '</div>' +
+        '</div>' +
+        '<div class="form-group">' +
+          '<label class="form-label">Opmerking</label>' +
+          '<textarea class="form-input" id="reviewComment" placeholder="Hoe smaakte de wijn?">' + escapeHtml(commentValue) + '</textarea>' +
+        '</div>' +
+        '<button class="btn btn-primary btn-block" onclick="window.WijnApp.saveReview()">Opslaan</button>' +
+        deleteBtn +
+      '</div>';
+
+    showModal(html);
+
+    // Initialize person autocomplete after modal is shown
+    setTimeout(function() {
+      initPersonAutocomplete();
+    }, 50);
+  }
+
+  // ============================================
+  // PERSON AUTOCOMPLETE
+  // ============================================
+
+  function initPersonAutocomplete() {
+    var input = document.getElementById('personInput');
+    var dropdown = document.getElementById('personDropdown');
+    if (!input || !dropdown) return;
+
+    input.addEventListener('input', function() {
+      var query = input.value.trim().toLowerCase();
+      selectedPersonId = null;
+      selectedPersonName = input.value.trim();
+
+      if (query.length === 0) {
+        dropdown.classList.add('hidden');
+        return;
+      }
+
+      var matches = personCache.filter(function(p) {
+        return p.name.toLowerCase().indexOf(query) !== -1;
+      });
+
+      var html = '';
+      for (var i = 0; i < matches.length; i++) {
+        html += '<div class="person-option" data-id="' + matches[i].id + '" data-name="' + escapeHtml(matches[i].name) + '" onclick="window.WijnApp.selectPerson(' + matches[i].id + ', \'' + escapeHtml(matches[i].name).replace(/'/g, "\\'") + '\')">' +
+          escapeHtml(matches[i].name) +
+        '</div>';
+      }
+
+      // Check if exact match exists
+      var exactMatch = personCache.find(function(p) { return p.name.toLowerCase() === query; });
+      if (!exactMatch && query.length > 0) {
+        html += '<div class="person-option person-option-new" onclick="window.WijnApp.addNewPerson(\'' + escapeHtml(input.value.trim()).replace(/'/g, "\\'") + '\')">' +
+          '+ Nieuw: ' + escapeHtml(input.value.trim()) +
+        '</div>';
+      }
+
+      if (html) {
+        dropdown.innerHTML = html;
+        dropdown.classList.remove('hidden');
+      } else {
+        dropdown.classList.add('hidden');
+      }
+    });
+
+    input.addEventListener('focus', function() {
+      if (input.value.trim().length > 0) {
+        input.dispatchEvent(new Event('input'));
+      }
+    });
+
+    // Close dropdown on outside click
+    document.addEventListener('click', function(e) {
+      if (!e.target.closest('#personAutocomplete')) {
+        dropdown.classList.add('hidden');
+      }
+    });
+  }
+
+  function selectPerson(id, name) {
+    selectedPersonId = id;
+    selectedPersonName = name;
+    var input = document.getElementById('personInput');
+    if (input) input.value = name;
+    var dropdown = document.getElementById('personDropdown');
+    if (dropdown) dropdown.classList.add('hidden');
+  }
+
+  function addNewPerson(name) {
+    selectedPersonId = null;
+    selectedPersonName = name;
+    var input = document.getElementById('personInput');
+    if (input) input.value = name;
+    var dropdown = document.getElementById('personDropdown');
+    if (dropdown) dropdown.classList.add('hidden');
+  }
+
+  // ============================================
+  // STAR RATING INTERACTION
+  // ============================================
+
+  function setRating(rating) {
+    currentRating = rating;
+    var container = document.getElementById('starRating');
+    if (!container) return;
+
+    var buttons = container.querySelectorAll('.star-btn');
+    for (var i = 0; i < buttons.length; i++) {
+      var starVal = i + 1;
+      if (starVal <= rating) {
+        buttons[i].classList.add('active');
+        buttons[i].textContent = '\u2605';
+      } else {
+        buttons[i].classList.remove('active');
+        buttons[i].textContent = '\u2606';
+      }
+    }
+  }
+
+  // ============================================
+  // OCCASION SELECTION
+  // ============================================
+
+  function selectOccasion(occasion) {
+    if (selectedOccasion === occasion) {
+      selectedOccasion = '';
     } else {
-      navigate('pairing');
+      selectedOccasion = occasion;
+    }
+
+    var chips = document.querySelectorAll('.occasion-chip');
+    chips.forEach(function(chip) {
+      chip.classList.remove('selected');
+    });
+
+    if (selectedOccasion) {
+      var activeChip = document.querySelector('.occasion-chip[onclick*="' + selectedOccasion + '"]');
+      if (activeChip) activeChip.classList.add('selected');
     }
   }
 
   // ============================================
-  // UTILITY
+  // SAVE / DELETE REVIEW
   // ============================================
 
-  function escapeHtml(str) {
-    if (!str) return '';
-    const div = document.createElement('div');
-    div.textContent = str;
-    return div.innerHTML;
+  async function saveReview() {
+    if (!currentRating) {
+      showToast('Geef een beoordeling met sterren', 'error');
+      return;
+    }
+
+    try {
+      // Get or create person
+      var personId = selectedPersonId;
+      if (!personId && selectedPersonName) {
+        var person = await window.WijnDB.persons.addPerson(selectedPersonName);
+        personId = person.id;
+        personCache = await window.WijnDB.persons.getAllPersons();
+      }
+
+      var wine = await window.WijnDB.cellar.getWine(currentModalWineId);
+      var reviewData = {
+        wineId: currentModalWineId,
+        wineFingerprint: wine ? wine.wineFingerprint : '',
+        personId: personId,
+        rating: currentRating,
+        comment: document.getElementById('reviewComment').value.trim(),
+        occasion: selectedOccasion
+      };
+
+      if (editingReviewId) {
+        reviewData.id = editingReviewId;
+        reviewData.date = editingReviewDate;
+        await window.WijnDB.reviews.updateReview(reviewData);
+      } else {
+        await window.WijnDB.reviews.addReview(reviewData);
+      }
+
+      var savedWineId = currentModalWineId;
+      closeModal();
+      showToast('Beoordeling opgeslagen!', 'success');
+
+      // Check if stock is now 0 and prompt archive
+      if (wine && wine.stock <= 0 && !wine.archived) {
+        showArchivePrompt(savedWineId);
+      }
+
+      render();
+    } catch(e) {
+      showToast('Fout bij opslaan beoordeling', 'error');
+    }
+  }
+
+  async function deleteReview(reviewId) {
+    if (!confirm('Weet je zeker dat je deze beoordeling wilt verwijderen?')) return;
+
+    try {
+      await window.WijnDB.reviews.deleteReview(reviewId);
+      closeModal();
+      showToast('Beoordeling verwijderd', 'success');
+      render();
+    } catch(e) {
+      showToast('Fout bij verwijderen beoordeling', 'error');
+    }
+  }
+
+  // ============================================
+  // "GEDRONKEN!" FLOW
+  // ============================================
+
+  async function drinkWine(wineId) {
+    try {
+      // 1. Decrement stock
+      var wine = await window.WijnDB.cellar.updateStock(wineId, -1);
+      if (!wine) return;
+
+      // 2. Update display if on cellar page
+      if (currentPage === 'cellar') {
+        await loadCellarStats();
+        await loadCellarWines();
+      }
+
+      // 3. Show review modal
+      showReviewModal(wineId);
+
+    } catch(e) {
+      showToast('Fout bij bijwerken voorraad', 'error');
+    }
+  }
+
+  // ============================================
+  // ARCHIVE PROMPT
+  // ============================================
+
+  function showArchivePrompt(wineId) {
+    var html =
+      '<div class="modal-content">' +
+        '<h2 class="modal-title">Wijn is op!</h2>' +
+        '<p style="text-align:center;margin-bottom:16px;">Je hebt geen flessen meer van deze wijn. Wil je hem archiveren?</p>' +
+        '<div class="flex gap-12">' +
+          '<button class="btn btn-secondary flex-1" onclick="window.WijnApp.closeModal()">Later</button>' +
+          '<button class="btn btn-primary flex-1" onclick="window.WijnApp.archiveWine(' + wineId + '); window.WijnApp.closeModal()">Archiveren</button>' +
+        '</div>' +
+      '</div>';
+    showModal(html);
   }
 
   // ============================================
@@ -820,31 +1574,43 @@
   // ============================================
 
   window.WijnApp = {
-    navigate,
-    goBack,
-    searchPairing,
-    clearSearch,
-    filterCellar,
-    updateStock,
-    selectWineType,
-    adjustAddStock,
-    handlePhoto,
-    removePhoto,
-    saveWine,
-    deleteWine,
-    editWine,
-    showToast
+    navigate: navigate,
+    goBack: goBack,
+    searchPairing: searchPairing,
+    clearSearch: clearSearch,
+    filterCellar: filterCellar,
+    updateStock: updateStock,
+    selectWineType: selectWineType,
+    adjustAddStock: adjustAddStock,
+    handlePhoto: handlePhoto,
+    removePhoto: removePhoto,
+    saveWine: saveWine,
+    deleteWine: deleteWine,
+    editWine: editWine,
+    archiveWine: archiveWine,
+    unarchiveWine: unarchiveWine,
+    drinkWine: drinkWine,
+    showReviewModal: showReviewModal,
+    saveReview: saveReview,
+    deleteReview: deleteReview,
+    setRating: setRating,
+    selectOccasion: selectOccasion,
+    selectPerson: selectPerson,
+    addNewPerson: addNewPerson,
+    filterTop: filterTop,
+    showToast: showToast,
+    closeModal: closeModal
   };
 
   // ============================================
   // INIT
   // ============================================
 
-  // Wait for DB to be ready, then render
-  window.WijnDB.open().then(() => {
-    render();
-  }).catch(() => {
-    // Render anyway, some features may not work
+  window.WijnDB.open().then(function() {
+    loadPersons().then(function() {
+      render();
+    });
+  }).catch(function() {
     render();
   });
 

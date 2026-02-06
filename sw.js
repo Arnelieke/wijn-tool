@@ -2,7 +2,7 @@
    SERVICE WORKER - Offline Support
    ============================================ */
 
-const CACHE_NAME = 'wijn-tool-v1';
+const CACHE_NAME = 'wijn-tool-v2';
 const ASSETS = [
   '/',
   '/index.html',

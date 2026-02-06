@@ -1,11 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect width="512" height="512" rx="80" fill="#722F37"/>
-  <g transform="translate(256,240)">
-    <!-- Wine glass -->
-    <ellipse cx="0" cy="-70" rx="75" ry="90" fill="none" stroke="#FEFAE0" stroke-width="8"/>
-    <ellipse cx="0" cy="-45" rx="55" ry="35" fill="#C9A752" opacity="0.6"/>
-    <line x1="0" y1="20" x2="0" y2="100" stroke="#FEFAE0" stroke-width="8" stroke-linecap="round"/>
-    <line x1="-45" y1="100" x2="45" y2="100" stroke="#FEFAE0" stroke-width="8" stroke-linecap="round"/>
+  <rect width="512" height="512" rx="80" fill="#1A1A2E"/>
+  <g transform="translate(256,230)">
+    <ellipse cx="0" cy="-65" rx="70" ry="85" fill="none" stroke="#D4A574" stroke-width="7"/>
+    <ellipse cx="0" cy="-40" rx="50" ry="30" fill="#6B1D2A" opacity="0.8"/>
+    <line x1="0" y1="20" x2="0" y2="95" stroke="#D4A574" stroke-width="7" stroke-linecap="round"/>
+    <line x1="-40" y1="95" x2="40" y2="95" stroke="#D4A574" stroke-width="7" stroke-linecap="round"/>
   </g>
-  <text x="256" y="420" text-anchor="middle" font-family="-apple-system,sans-serif" font-size="48" font-weight="700" fill="#FEFAE0">WIJN-TOOL</text>
+  <text x="256" y="410" text-anchor="middle" font-family="Georgia,serif" font-size="44" font-weight="700" fill="#D4A574">WIJN-TOOL</text>
 </svg>
