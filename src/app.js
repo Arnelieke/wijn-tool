@@ -227,19 +227,19 @@
   function renderBottomNav() {
     return '<nav class="bottom-nav">' +
       '<div class="nav-items">' +
-        '<button class="nav-item ' + (currentPage === 'pairing' ? 'active' : '') + '" onclick="window.WijnApp.navigate(\'pairing\')">' +
+        '<button class="nav-item ' + (currentPage === 'pairing' ? 'active' : '') + '" data-page="pairing" onclick="window.WijnApp.navigate(\'pairing\')">' +
           '<span class="nav-icon">\uD83C\uDF77</span>' +
           '<span class="nav-label">Pairing</span>' +
         '</button>' +
-        '<button class="nav-item ' + (currentPage === 'cellar' ? 'active' : '') + '" onclick="window.WijnApp.navigate(\'cellar\')">' +
+        '<button class="nav-item ' + (currentPage === 'cellar' ? 'active' : '') + '" data-page="cellar" onclick="window.WijnApp.navigate(\'cellar\')">' +
           '<span class="nav-icon">\uD83C\uDF7E</span>' +
           '<span class="nav-label">Mijn Kelder</span>' +
         '</button>' +
-        '<button class="nav-item ' + (currentPage === 'addWine' ? 'active' : '') + '" onclick="window.WijnApp.navigate(\'addWine\')">' +
+        '<button class="nav-item ' + (currentPage === 'addWine' ? 'active' : '') + '" data-page="addWine" onclick="window.WijnApp.navigate(\'addWine\')">' +
           '<span class="nav-icon">\u2795</span>' +
           '<span class="nav-label">Toevoegen</span>' +
         '</button>' +
-        '<button class="nav-item ' + (currentPage === 'topWijnen' ? 'active' : '') + '" onclick="window.WijnApp.navigate(\'topWijnen\')">' +
+        '<button class="nav-item ' + (currentPage === 'topWijnen' ? 'active' : '') + '" data-page="topWijnen" onclick="window.WijnApp.navigate(\'topWijnen\')">' +
           '<span class="nav-icon">\uD83C\uDFC6</span>' +
           '<span class="nav-label">Top Wijnen</span>' +
         '</button>' +
