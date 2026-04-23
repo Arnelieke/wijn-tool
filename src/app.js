@@ -1,7 +1,9 @@
-import { WijnDB } from './db/database.js'
+import { WijnDB } from './firebase/firestoreDB.js'
 import { PairingEngine } from './services/pairingEngine.js'
 import { CellarMatcher } from './services/cellarMatcher.js'
 import { ImageService } from './services/imageService.js'
+import { onAuthChange, signInWithGoogle, signOutUser, getCurrentUser } from './firebase/auth.js'
+import { getOrCreateProfile, addFriendByCode, getFriendCellar, getFriendReviews } from './firebase/userProfile.js'
 
   // ============================================
   // STATE
@@ -22,6 +24,11 @@ import { ImageService } from './services/imageService.js'
   let currentWineFingerprint = null;
   let topFilter = 'alle';
   let reviewRatingsCache = {};
+
+  // Auth & profile state
+  let currentUser = null;
+  let userProfile = null;
+  let currentFriendUid = null;
 
   // Modal state
   let currentModalWineId = null;
@@ -171,12 +178,16 @@ import { ImageService } from './services/imageService.js'
     var pageContent = '';
 
     switch (currentPage) {
+      case 'login':
+        headerTitle = 'Wijn-Tool';
+        pageContent = renderLoginPage();
+        break;
       case 'pairing':
         headerTitle = 'Wijn-Tool';
         pageContent = renderPairingPage();
         break;
       case 'cellar':
-        headerTitle = 'Mijn Kelder';
+        headerTitle = currentFriendUid ? 'Kelder van vriend' : 'Mijn Kelder';
         pageContent = renderCellarPage();
         break;
       case 'addWine':
@@ -190,7 +201,7 @@ import { ImageService } from './services/imageService.js'
         pageContent = renderWineDetailPage();
         break;
       case 'topWijnen':
-        headerTitle = 'Top Wijnen';
+        headerTitle = currentFriendUid ? 'Top van vriend' : 'Top Wijnen';
         pageContent = renderTopWijnenPage();
         break;
       case 'wineHistory':
@@ -198,6 +209,18 @@ import { ImageService } from './services/imageService.js'
         showBack = true;
         pageContent = renderWineHistoryPage();
         break;
+      case 'friends':
+        headerTitle = 'Vrienden';
+        pageContent = renderFriendsPage();
+        break;
+    }
+
+    var profileHtml = '';
+    if (currentUser && currentPage !== 'login') {
+      var avatar = currentUser.photoURL
+        ? '<img src="' + currentUser.photoURL + '" class="header-avatar" />'
+        : '<span class="header-avatar-initials">' + (currentUser.displayName || '?').charAt(0) + '</span>';
+      profileHtml = '<button class="header-profile-btn" onclick="window.WijnApp.showProfileModal()">' + avatar + '</button>';
     }
 
     app.innerHTML =
@@ -206,6 +229,7 @@ import { ImageService } from './services/imageService.js'
         '<div class="header-content">' +
           (showBack ? '<button class="header-back" onclick="window.WijnApp.goBack()">\u2190</button>' : '') +
           '<span class="header-title">' + headerTitle + '</span>' +
+          profileHtml +
         '</div>' +
       '</header>' +
       '<main class="page-content">' +
@@ -229,7 +253,7 @@ import { ImageService } from './services/imageService.js'
         '</button>' +
         '<button class="nav-item ' + (currentPage === 'cellar' ? 'active' : '') + '" onclick="window.WijnApp.navigate(\'cellar\')">' +
           '<span class="nav-icon">\uD83C\uDF7E</span>' +
-          '<span class="nav-label">Mijn Kelder</span>' +
+          '<span class="nav-label">Kelder</span>' +
         '</button>' +
         '<button class="nav-item ' + (currentPage === 'addWine' ? 'active' : '') + '" onclick="window.WijnApp.navigate(\'addWine\')">' +
           '<span class="nav-icon">\u2795</span>' +
@@ -237,7 +261,11 @@ import { ImageService } from './services/imageService.js'
         '</button>' +
         '<button class="nav-item ' + (currentPage === 'topWijnen' ? 'active' : '') + '" onclick="window.WijnApp.navigate(\'topWijnen\')">' +
           '<span class="nav-icon">\uD83C\uDFC6</span>' +
-          '<span class="nav-label">Top Wijnen</span>' +
+          '<span class="nav-label">Top</span>' +
+        '</button>' +
+        '<button class="nav-item ' + (currentPage === 'friends' ? 'active' : '') + '" onclick="window.WijnApp.navigate(\'friends\')">' +
+          '<span class="nav-icon">\uD83D\uDC65</span>' +
+          '<span class="nav-label">Vrienden</span>' +
         '</button>' +
       '</div>' +
     '</nav>';
@@ -249,12 +277,13 @@ import { ImageService } from './services/imageService.js'
 
   function initPage() {
     switch (currentPage) {
-      case 'pairing': initPairingPage(); break;
-      case 'cellar': initCellarPage(); break;
-      case 'addWine': initAddWinePage(); break;
+      case 'pairing':    initPairingPage();    break;
+      case 'cellar':     initCellarPage();     break;
+      case 'addWine':    initAddWinePage();    break;
       case 'wineDetail': initWineDetailPage(); break;
-      case 'topWijnen': initTopWijnenPage(); break;
-      case 'wineHistory': initWineHistoryPage(); break;
+      case 'topWijnen':  initTopWijnenPage();  break;
+      case 'wineHistory':initWineHistoryPage();break;
+      case 'friends':    initFriendsPage();    break;
     }
   }
 
@@ -1566,6 +1595,167 @@ import { ImageService } from './services/imageService.js'
   }
 
   // ============================================
+  // LOGIN PAGE
+  // ============================================
+
+  function renderLoginPage() {
+    return '<div class="login-page">' +
+      '<div class="login-hero">' +
+        '<div class="login-logo">\uD83C\uDF77</div>' +
+        '<h1>Wijn-Tool</h1>' +
+        '<p>Beheer je kelder, ontdek pairings<br>en deel met vrienden</p>' +
+      '</div>' +
+      '<div class="login-actions">' +
+        '<button class="btn-google-signin" onclick="window.WijnApp.googleSignIn()">' +
+          '<svg viewBox="0 0 24 24" width="20" height="20"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>' +
+          'Inloggen met Google' +
+        '</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  async function googleSignIn() {
+    try {
+      await signInWithGoogle();
+    } catch(e) {
+      showToast('Inloggen mislukt. Probeer opnieuw.', 'error');
+    }
+  }
+
+  // ============================================
+  // PROFILE MODAL
+  // ============================================
+
+  function showProfileModal() {
+    if (!userProfile) return;
+    var html =
+      '<div class="modal-content">' +
+        '<div class="profile-modal-header">' +
+          (currentUser.photoURL
+            ? '<img src="' + currentUser.photoURL + '" class="profile-modal-avatar" />'
+            : '<div class="profile-modal-avatar-placeholder">' + (currentUser.displayName || '?').charAt(0) + '</div>') +
+          '<h2>' + escapeHtml(currentUser.displayName || 'Gebruiker') + '</h2>' +
+          '<p class="profile-email">' + escapeHtml(currentUser.email || '') + '</p>' +
+        '</div>' +
+        '<div class="profile-friend-code">' +
+          '<div class="friend-code-label">Jouw vriendencode</div>' +
+          '<div class="friend-code-value" id="friendCodeDisplay">' + escapeHtml(userProfile.friendCode || '') + '</div>' +
+          '<button class="btn btn-secondary btn-small mt-8" onclick="window.WijnApp.copyFriendCode()">\uD83D\uDCCB Kopieer code</button>' +
+        '</div>' +
+        '<button class="btn btn-secondary btn-block mt-16" onclick="window.WijnApp.closeModal(); window.WijnApp.navigate(\'friends\')">\uD83D\uDC65 Vrienden beheren</button>' +
+        '<button class="btn btn-danger btn-block mt-8" onclick="window.WijnApp.doSignOut()">Uitloggen</button>' +
+      '</div>';
+    showModal(html);
+  }
+
+  function copyFriendCode() {
+    if (!userProfile) return;
+    navigator.clipboard.writeText(userProfile.friendCode).then(function() {
+      showToast('Code gekopieerd!', 'success');
+    }).catch(function() {
+      showToast('Code: ' + userProfile.friendCode, 'default', 5000);
+    });
+  }
+
+  async function doSignOut() {
+    closeModal();
+    try {
+      await signOutUser();
+    } catch(e) {
+      showToast('Uitloggen mislukt', 'error');
+    }
+  }
+
+  // ============================================
+  // FRIENDS PAGE
+  // ============================================
+
+  function renderFriendsPage() {
+    return '<div id="friendsContent"><div class="loading-screen"><div class="loading-icon">\uD83D\uDC65</div><p>Laden...</p></div></div>';
+  }
+
+  async function initFriendsPage() {
+    var container = document.getElementById('friendsContent');
+    if (!container || !userProfile) return;
+
+    var friends = userProfile.friends || [];
+
+    var html =
+      '<div class="friends-hero">' +
+        '<h1>\uD83D\uDC65 Vrienden</h1>' +
+        '<p>Koppel via een vriendencode</p>' +
+      '</div>' +
+
+      '<div class="friend-add-section">' +
+        '<label class="form-label">Vriendencode invoeren</label>' +
+        '<div class="friend-code-input-row">' +
+          '<input type="text" class="form-input" id="friendCodeInput" placeholder="Bijv. AB1C2D" maxlength="6" style="text-transform:uppercase" />' +
+          '<button class="btn btn-primary" onclick="window.WijnApp.addFriend()">Toevoegen</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="friends-your-code">' +
+        '<div class="friend-code-label">Jouw code \u2014 deel met vrienden</div>' +
+        '<div class="friend-code-big">' + escapeHtml(userProfile.friendCode || '') + '</div>' +
+        '<button class="btn btn-secondary btn-small" onclick="window.WijnApp.copyFriendCode()">\uD83D\uDCCB Kopieer</button>' +
+      '</div>';
+
+    if (friends.length === 0) {
+      html += '<div class="empty-state"><div class="empty-state-icon">\uD83D\uDC65</div><h2>Nog geen vrienden</h2><p>Deel jouw code of voer de code van een vriend in.</p></div>';
+    } else {
+      html += '<div class="friends-list">';
+      for (var i = 0; i < friends.length; i++) {
+        var f = friends[i];
+        html +=
+          '<div class="friend-item">' +
+            (f.photoURL
+              ? '<img src="' + escapeHtml(f.photoURL) + '" class="friend-avatar" />'
+              : '<div class="friend-avatar-placeholder">' + escapeHtml((f.displayName || '?').charAt(0)) + '</div>') +
+            '<div class="friend-info">' +
+              '<div class="friend-name">' + escapeHtml(f.displayName) + '</div>' +
+            '</div>' +
+            '<div class="friend-actions">' +
+              '<button class="btn btn-small btn-secondary" onclick="window.WijnApp.viewFriendCellar(\'' + f.uid + '\', \'' + escapeHtml(f.displayName) + '\')">\uD83C\uDF7E Kelder</button>' +
+              '<button class="btn btn-small btn-secondary" onclick="window.WijnApp.viewFriendTop(\'' + f.uid + '\', \'' + escapeHtml(f.displayName) + '\')">\uD83C\uDFC6 Top</button>' +
+            '</div>' +
+          '</div>';
+      }
+      html += '</div>';
+    }
+
+    container.innerHTML = html;
+  }
+
+  async function addFriend() {
+    var input = document.getElementById('friendCodeInput');
+    if (!input || !input.value.trim()) {
+      showToast('Voer een code in', 'error');
+      return;
+    }
+    try {
+      var friend = await addFriendByCode(input.value.trim());
+      // Refresh profile
+      userProfile.friends = userProfile.friends || [];
+      userProfile.friends.push({ uid: friend.uid, displayName: friend.displayName, photoURL: friend.photoURL });
+      input.value = '';
+      showToast(friend.displayName + ' toegevoegd als vriend!', 'success');
+      await initFriendsPage();
+    } catch(e) {
+      showToast(e.message || 'Kon vriend niet toevoegen', 'error');
+    }
+  }
+
+  async function viewFriendCellar(friendUid, friendName) {
+    currentFriendUid = friendUid;
+    navigate('cellar');
+  }
+
+  async function viewFriendTop(friendUid, friendName) {
+    currentFriendUid = friendUid;
+    navigate('topWijnen');
+  }
+
+  // ============================================
   // PUBLIC API
   // ============================================
 
@@ -1595,17 +1785,34 @@ import { ImageService } from './services/imageService.js'
     addNewPerson: addNewPerson,
     filterTop: filterTop,
     showToast: showToast,
-    closeModal: closeModal
+    closeModal: closeModal,
+    googleSignIn: googleSignIn,
+    doSignOut: doSignOut,
+    showProfileModal: showProfileModal,
+    copyFriendCode: copyFriendCode,
+    addFriend: addFriend,
+    viewFriendCellar: viewFriendCellar,
+    viewFriendTop: viewFriendTop,
   };
 
   // ============================================
   // INIT
   // ============================================
 
-WijnDB.open().then(function() {
-  loadPersons().then(function() {
+onAuthChange(async function(user) {
+  currentUser = user;
+  if (user) {
+    try {
+      userProfile = await getOrCreateProfile(user);
+    } catch(e) {
+      userProfile = null;
+    }
+    if (currentPage === 'login') currentPage = 'pairing';
+    await loadPersons();
     render();
-  });
-}).catch(function() {
-  render();
+  } else {
+    userProfile = null;
+    currentPage = 'login';
+    render();
+  }
 });

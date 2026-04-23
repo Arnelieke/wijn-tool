@@ -1,0 +1,30 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Gebruiker mag eigen data lezen/schrijven
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Vrienden mogen elkaars kelder en reviews lezen
+    match /users/{userId}/cellar/{wineId} {
+      allow read: if request.auth != null && (
+        request.auth.uid == userId ||
+        request.auth.uid in get(/databases/$(database)/documents/users/$(userId)).data.keys()
+      );
+    }
+
+    // Vriendencode opzoeken mag iedereen die ingelogd is
+    match /friendCodes/{code} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null;
+    }
+
+    // Eigen profiel opvragen mag iedereen die ingelogd is (voor vriend-koppeling)
+    match /users/{userId} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}
