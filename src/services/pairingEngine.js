@@ -1,12 +1,8 @@
-/* ============================================
-   PAIRING ENGINE - Core foodpairing algoritme
-   3-laags score systeem:
-   1. Directe gerecht-wijn mapping
-   2. Categorie-gebaseerde regels
-   3. Profiel scoring met modifiers
-   ============================================ */
+import { WineData } from '../data/wines.js'
+import { FoodCategories } from '../data/foodCategories.js'
+import { PairingRules } from '../data/pairingRules.js'
 
-window.PairingEngine = (function() {
+export const PairingEngine = (function() {
 
   /**
    * Main pairing function - finds the best wines for a dish
@@ -17,8 +13,8 @@ window.PairingEngine = (function() {
     if (!query || query.trim().length < 2) return null;
 
     const normalizedQuery = query.toLowerCase().trim();
-    const rules = window.PairingRules;
-    const wines = window.WineData ? window.WineData.wines : [];
+    const rules = PairingRules;
+    const wines = WineData ? WineData.wines : [];
 
     // Step 1: Try direct pairing match
     const directResult = tryDirectMatch(normalizedQuery, rules.directPairings);
@@ -122,7 +118,7 @@ window.PairingEngine = (function() {
    */
   function tryCategoryMatch(query, categoryRules) {
     if (!categoryRules) return null;
-    const categories = window.FoodCategories;
+    const categories = FoodCategories;
     if (!categories) return null;
 
     // Detect which food category the query belongs to

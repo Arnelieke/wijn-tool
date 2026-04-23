@@ -1,11 +1,7 @@
-/* ============================================
-   WIJN-TOOL v2 - Hoofdapplicatie
-   Vanilla JS Single Page Application
-   Foodpairing, Kelder, Beoordelingen, Top Wijnen
-   ============================================ */
-
-(function() {
-  'use strict';
+import { WijnDB } from './db/database.js'
+import { PairingEngine } from './services/pairingEngine.js'
+import { CellarMatcher } from './services/cellarMatcher.js'
+import { ImageService } from './services/imageService.js'
 
   // ============================================
   // STATE
@@ -137,7 +133,7 @@
 
   async function loadPersons() {
     try {
-      personCache = await window.WijnDB.persons.getAllPersons();
+      personCache = await WijnDB.persons.getAllPersons();
     } catch(e) {
       personCache = [];
     }
@@ -150,7 +146,7 @@
   async function loadReviewRatingsCache(wineIds) {
     reviewRatingsCache = {};
     try {
-      var allReviews = await window.WijnDB.reviews.getAllReviews();
+      var allReviews = await WijnDB.reviews.getAllReviews();
       for (var i = 0; i < wineIds.length; i++) {
         var wid = wineIds[i];
         var wineReviews = allReviews.filter(function(r) { return r.wineId === wid && r.rating; });
@@ -267,7 +263,7 @@
   // ============================================
 
   function renderPairingPage() {
-    var suggestions = window.PairingEngine ? window.PairingEngine.getSuggestions() : [];
+    var suggestions = PairingEngine ? PairingEngine.getSuggestions() : [];
 
     var chipsHtml = '';
     for (var i = 0; i < suggestions.length; i++) {
@@ -322,21 +318,21 @@
     var suggestionsEl = document.getElementById('searchSuggestions');
     if (suggestionsEl) suggestionsEl.classList.add('hidden');
 
-    if (window.WijnDB) {
-      window.WijnDB.history.addSearch(query).catch(function() {});
+    if (WijnDB) {
+      WijnDB.history.addSearch(query).catch(function() {});
     }
 
-    var result = window.PairingEngine ? window.PairingEngine.findPairing(query) : null;
+    var result = PairingEngine ? PairingEngine.findPairing(query) : null;
 
     var cellarWines = [];
-    if (window.WijnDB) {
-      try { cellarWines = await window.WijnDB.cellar.getAllWines(); } catch(e) {}
+    if (WijnDB) {
+      try { cellarWines = await WijnDB.cellar.getAllWines(); } catch(e) {}
     }
 
     var cellarMatches = [];
     if (result && result.allWines && cellarWines.length > 0) {
-      cellarMatches = window.CellarMatcher
-        ? window.CellarMatcher.findMatches(result.allWines, cellarWines)
+      cellarMatches = CellarMatcher
+        ? CellarMatcher.findMatches(result.allWines, cellarWines)
         : [];
     }
 
@@ -479,8 +475,8 @@
     if (!container) return;
 
     try {
-      var stats = await window.WijnDB.cellar.getStats();
-      var archivedWines = await window.WijnDB.cellar.getArchivedWines();
+      var stats = await WijnDB.cellar.getStats();
+      var archivedWines = await WijnDB.cellar.getArchivedWines();
       container.innerHTML =
         '<div class="stat-card"><div class="stat-number">' + stats.totalWines + '</div><div class="stat-label">Wijnen</div></div>' +
         '<div class="stat-card"><div class="stat-number">' + stats.totalBottles + '</div><div class="stat-label">Flessen</div></div>' +
@@ -498,11 +494,11 @@
     try {
       var wines;
       if (cellarFilter === 'archief') {
-        wines = await window.WijnDB.cellar.getArchivedWines();
+        wines = await WijnDB.cellar.getArchivedWines();
       } else if (cellarFilter === 'actief') {
-        wines = await window.WijnDB.cellar.getActiveWines();
+        wines = await WijnDB.cellar.getActiveWines();
       } else {
-        wines = await window.WijnDB.cellar.getWinesByType(cellarFilter);
+        wines = await WijnDB.cellar.getWinesByType(cellarFilter);
       }
 
       // Load ratings for these wines
@@ -594,7 +590,7 @@
 
   async function updateStock(id, delta) {
     try {
-      var wine = await window.WijnDB.cellar.updateStock(id, delta);
+      var wine = await WijnDB.cellar.updateStock(id, delta);
       if (wine) {
         if (currentPage === 'cellar') {
           await loadCellarStats();
@@ -741,7 +737,7 @@
     if (!input.files || !input.files[0]) return;
 
     try {
-      var result = await window.ImageService.compressImage(input.files[0]);
+      var result = await ImageService.compressImage(input.files[0]);
       photoData = result;
 
       var preview = document.getElementById('photoPreview');
@@ -795,10 +791,10 @@
         wineData.id = editingWine.id;
         wineData.dateAdded = editingWine.dateAdded;
         wineData.archived = editingWine.archived || false;
-        await window.WijnDB.cellar.updateWine(wineData);
+        await WijnDB.cellar.updateWine(wineData);
         showToast('Wijn bijgewerkt!', 'success');
       } else {
-        await window.WijnDB.cellar.addWine(wineData);
+        await WijnDB.cellar.addWine(wineData);
         showToast('Wijn toegevoegd aan je kelder!', 'success');
       }
 
@@ -816,7 +812,7 @@
     if (!confirm('Weet je zeker dat je deze wijn wilt verwijderen? Dit kan niet ongedaan worden.')) return;
 
     try {
-      await window.WijnDB.cellar.deleteWine(id);
+      await WijnDB.cellar.deleteWine(id);
       showToast('Wijn verwijderd', 'success');
       editingWine = null;
       navigate('cellar');
@@ -827,7 +823,7 @@
 
   async function editWine(id) {
     try {
-      var wine = await window.WijnDB.cellar.getWine(id);
+      var wine = await WijnDB.cellar.getWine(id);
       if (wine) {
         navigate('addWine', { wine: wine });
       }
@@ -849,7 +845,7 @@
     if (!container || !currentWineId) return;
 
     try {
-      var wine = await window.WijnDB.cellar.getWine(currentWineId);
+      var wine = await WijnDB.cellar.getWine(currentWineId);
       if (!wine) {
         container.innerHTML = '<div class="empty-state"><h2>Wijn niet gevonden</h2></div>';
         return;
@@ -861,7 +857,7 @@
       // Load reviews for this wine
       var reviews = [];
       try {
-        reviews = await window.WijnDB.reviews.getReviewsForWine(wine.id);
+        reviews = await WijnDB.reviews.getReviewsForWine(wine.id);
       } catch(e) {}
 
       // Calculate average rating
@@ -880,7 +876,7 @@
       var hasOtherInstances = false;
       if (wine.wineFingerprint) {
         try {
-          var fingerprintMatches = await window.WijnDB.cellar.findByFingerprint(wine.wineFingerprint);
+          var fingerprintMatches = await WijnDB.cellar.findByFingerprint(wine.wineFingerprint);
           hasOtherInstances = fingerprintMatches.length > 1;
         } catch(e) {}
       }
@@ -994,7 +990,7 @@
 
   async function archiveWine(id) {
     try {
-      await window.WijnDB.cellar.archiveWine(id);
+      await WijnDB.cellar.archiveWine(id);
       showToast('Wijn gearchiveerd', 'success');
       render();
     } catch(e) {
@@ -1004,7 +1000,7 @@
 
   async function unarchiveWine(id) {
     try {
-      await window.WijnDB.cellar.unarchiveWine(id);
+      await WijnDB.cellar.unarchiveWine(id);
       showToast('Wijn teruggezet', 'success');
       render();
     } catch(e) {
@@ -1041,7 +1037,7 @@
     if (!container) return;
 
     try {
-      var allReviews = await window.WijnDB.reviews.getAllReviews();
+      var allReviews = await WijnDB.reviews.getAllReviews();
 
       // Filter by occasion if needed
       var filteredReviews = allReviews;
@@ -1084,7 +1080,7 @@
       for (var j = 0; j < ranked.length; j++) {
         var item = ranked[j];
         var wine = null;
-        try { wine = await window.WijnDB.cellar.getWine(item.wineId); } catch(e) {}
+        try { wine = await WijnDB.cellar.getWine(item.wineId); } catch(e) {}
         if (!wine) continue;
 
         var rank = j + 1;
@@ -1137,7 +1133,7 @@
     try {
       var wine = null;
       if (currentWineId) {
-        wine = await window.WijnDB.cellar.getWine(currentWineId);
+        wine = await WijnDB.cellar.getWine(currentWineId);
       }
 
       var fingerprint = currentWineFingerprint || (wine ? wine.wineFingerprint : null);
@@ -1147,10 +1143,10 @@
       }
 
       // Get all reviews matching this fingerprint
-      var reviews = await window.WijnDB.reviews.getReviewsByFingerprint(fingerprint);
+      var reviews = await WijnDB.reviews.getReviewsByFingerprint(fingerprint);
 
       // Get all wine instances with this fingerprint
-      var wineInstances = await window.WijnDB.cellar.findByFingerprint(fingerprint);
+      var wineInstances = await WijnDB.cellar.findByFingerprint(fingerprint);
       var wineMap = {};
       for (var w = 0; w < wineInstances.length; w++) {
         wineMap[wineInstances[w].id] = wineInstances[w];
@@ -1266,7 +1262,7 @@
 
     if (existingReviewId) {
       try {
-        var review = await window.WijnDB.reviews.getReview(existingReviewId);
+        var review = await WijnDB.reviews.getReview(existingReviewId);
         if (review) {
           editingReviewId = review.id;
           editingReviewDate = review.date;
@@ -1477,12 +1473,12 @@
       // Get or create person
       var personId = selectedPersonId;
       if (!personId && selectedPersonName) {
-        var person = await window.WijnDB.persons.addPerson(selectedPersonName);
+        var person = await WijnDB.persons.addPerson(selectedPersonName);
         personId = person.id;
-        personCache = await window.WijnDB.persons.getAllPersons();
+        personCache = await WijnDB.persons.getAllPersons();
       }
 
-      var wine = await window.WijnDB.cellar.getWine(currentModalWineId);
+      var wine = await WijnDB.cellar.getWine(currentModalWineId);
       var reviewData = {
         wineId: currentModalWineId,
         wineFingerprint: wine ? wine.wineFingerprint : '',
@@ -1495,9 +1491,9 @@
       if (editingReviewId) {
         reviewData.id = editingReviewId;
         reviewData.date = editingReviewDate;
-        await window.WijnDB.reviews.updateReview(reviewData);
+        await WijnDB.reviews.updateReview(reviewData);
       } else {
-        await window.WijnDB.reviews.addReview(reviewData);
+        await WijnDB.reviews.addReview(reviewData);
       }
 
       var savedWineId = currentModalWineId;
@@ -1519,7 +1515,7 @@
     if (!confirm('Weet je zeker dat je deze beoordeling wilt verwijderen?')) return;
 
     try {
-      await window.WijnDB.reviews.deleteReview(reviewId);
+      await WijnDB.reviews.deleteReview(reviewId);
       closeModal();
       showToast('Beoordeling verwijderd', 'success');
       render();
@@ -1535,7 +1531,7 @@
   async function drinkWine(wineId) {
     try {
       // 1. Decrement stock
-      var wine = await window.WijnDB.cellar.updateStock(wineId, -1);
+      var wine = await WijnDB.cellar.updateStock(wineId, -1);
       if (!wine) return;
 
       // 2. Update display if on cellar page
@@ -1606,12 +1602,10 @@
   // INIT
   // ============================================
 
-  window.WijnDB.open().then(function() {
-    loadPersons().then(function() {
-      render();
-    });
-  }).catch(function() {
+WijnDB.open().then(function() {
+  loadPersons().then(function() {
     render();
   });
-
-})();
+}).catch(function() {
+  render();
+});

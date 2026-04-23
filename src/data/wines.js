@@ -4,7 +4,7 @@
  * Alle beschrijvingen en smaaknoten in het Nederlands
  */
 
-window.WineData = {
+export const WineData = {
   wines: [
     // ============================================================
     // RODE WIJNEN (~50 stuks)

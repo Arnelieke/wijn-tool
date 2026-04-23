@@ -2,7 +2,7 @@
    IMAGE SERVICE - Foto compressie en verwerking
    ============================================ */
 
-window.ImageService = (function() {
+export const ImageService = (function() {
   const MAX_WIDTH = 800;
   const MAX_HEIGHT = 800;
   const JPEG_QUALITY = 0.6;

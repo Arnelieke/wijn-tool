@@ -2,7 +2,7 @@
    CELLAR MATCHER - Match pairing results met kelder
    ============================================ */
 
-window.CellarMatcher = (function() {
+export const CellarMatcher = (function() {
 
   /**
    * Find matching wines in the user's cellar based on pairing recommendations

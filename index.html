@@ -26,29 +26,6 @@
     </div>
   </div>
 
-  <!-- Data files -->
-  <script src="src/data/wines.js"></script>
-  <script src="src/data/foodCategories.js"></script>
-  <script src="src/data/pairingRules.js"></script>
-
-  <!-- Core modules -->
-  <script src="src/db/database.js"></script>
-  <script src="src/services/imageService.js"></script>
-  <script src="src/services/pairingEngine.js"></script>
-  <script src="src/services/cellarMatcher.js"></script>
-
-  <!-- App -->
-  <script src="src/app.js"></script>
-
-  <!-- Service Worker registratie -->
-  <script>
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('sw.js')
-          .then(reg => console.log('SW geregistreerd:', reg.scope))
-          .catch(err => console.log('SW registratie mislukt:', err));
-      });
-    }
-  </script>
+  <script type="module" src="/src/main.js"></script>
 </body>
 </html>

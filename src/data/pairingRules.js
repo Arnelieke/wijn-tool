@@ -9,7 +9,7 @@
  *   4. sauceModifiers       - Saus-modifiers
  */
 
-window.PairingRules = {
+export const PairingRules = {
 
   /* ================================================================
    *  1. DIRECTE PAIRINGS  (100+ gerechten)

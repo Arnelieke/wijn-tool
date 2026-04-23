@@ -4,7 +4,7 @@
            favoritePairings, searchHistory
    ============================================ */
 
-window.WijnDB = (function() {
+export const WijnDB = (function() {
   const DB_NAME = 'WijnToolDB';
   const DB_VERSION = 2;
   let db = null;

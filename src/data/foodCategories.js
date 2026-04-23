@@ -4,7 +4,7 @@
  * Wordt gebruikt om gebruikersinvoer te matchen aan voedselcategorieen.
  */
 
-window.FoodCategories = {
+export const FoodCategories = {
 
   vlees: {
     roodVlees: {
